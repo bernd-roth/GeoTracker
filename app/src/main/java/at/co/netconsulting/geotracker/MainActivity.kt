@@ -57,6 +57,7 @@ import at.co.netconsulting.geotracker.data.LocationData
 import at.co.netconsulting.geotracker.data.Metrics
 import at.co.netconsulting.geotracker.data.GpsStatus
 import at.co.netconsulting.geotracker.data.RouteRerunData
+import at.co.netconsulting.geotracker.data.RouteRerunPlayback
 import at.co.netconsulting.geotracker.data.RouteDisplayData
 import at.co.netconsulting.geotracker.tools.GpsStatusEvaluator
 import at.co.netconsulting.geotracker.reminder.ReminderManager
@@ -109,7 +110,7 @@ class MainActivity : ComponentActivity() {
 
     // Route navigation state
     private val routeToDisplay = mutableStateOf<RouteDisplayData?>(null)
-    private val routeRerunData = mutableStateOf<RouteRerunData?>(null)
+    private val routeRerunPlayback = mutableStateOf<RouteRerunPlayback?>(null)
 
     // Navigation routes
     object Routes {
@@ -460,7 +461,7 @@ class MainActivity : ComponentActivity() {
         BottomSheetScaffold(
             scaffoldState = scaffoldState,
             sheetContent = {
-                if (selectedTabIndex == 0 && routeRerunData.value == null) {
+                if (selectedTabIndex == 0 && routeRerunPlayback.value == null) {
                     val renderedDistance = coveredDistanceState.value
                     Log.d(
                         "MainActivity",
@@ -498,7 +499,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             },
-            sheetPeekHeight = if (selectedTabIndex == 0 && routeRerunData.value == null) 20.dp else 0.dp,
+            sheetPeekHeight = if (selectedTabIndex == 0 && routeRerunPlayback.value == null) 20.dp else 0.dp,
             sheetContentColor = Color.Transparent,
             sheetContainerColor = Color.Transparent
         ) {
@@ -532,14 +533,12 @@ class MainActivity : ComponentActivity() {
                                     selectedTabIndex = 3 // Navigate to Settings tab
                                 },
                                 routeToDisplay = routeToDisplay.value,
-                                onRouteDisplayed = {
-                                    // Clear the route after it's been displayed
+                                onRouteCleared = {
                                     routeToDisplay.value = null
                                 },
-                                routeRerunData = routeRerunData.value,
-                                onRouteRerunCompleted = {
-                                    // Clear the route rerun data after completion
-                                    routeRerunData.value = null
+                                routeRerunPlayback = routeRerunPlayback.value,
+                                onRouteRerunCleared = {
+                                    routeRerunPlayback.value = null
                                 },
                                 getCurrentGpsStatus = { currentGpsStatus }, // Pass GPS status function
                                 // REMOVED: No longer pass importedGpxTrack parameter since using persistence
@@ -554,12 +553,13 @@ class MainActivity : ComponentActivity() {
                                 onNavigationHandled = { pendingNavigationToExportSync = false },
                                 onNavigateToMapWithRoute = { routeDisplayData ->
                                     // Set the route to display and switch to map tab
+                                    routeRerunPlayback.value = null
                                     routeToDisplay.value = routeDisplayData
                                     selectedTabIndex = 0
                                 },
                                 onNavigateToMapWithRouteRerun = { newRouteRerunData ->
-                                    // Always set route rerun data when user explicitly clicks rerun button
-                                    this@MainActivity.routeRerunData.value = newRouteRerunData
+                                    routeToDisplay.value = null
+                                    routeRerunPlayback.value = RouteRerunPlayback(newRouteRerunData)
                                     selectedTabIndex = 0
                                 }
                             )

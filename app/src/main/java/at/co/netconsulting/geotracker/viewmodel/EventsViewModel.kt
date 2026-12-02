@@ -13,6 +13,7 @@ import at.co.netconsulting.geotracker.domain.FitnessTrackerDatabase
 import at.co.netconsulting.geotracker.domain.LapTime
 import at.co.netconsulting.geotracker.service.MediaSyncWorker
 import at.co.netconsulting.geotracker.sync.GeoTrackerApiClient
+import at.co.netconsulting.geotracker.tools.GpxPersistenceUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1044,6 +1045,7 @@ class EventsViewModel(
                 val event = database.eventDao().getEventById(eventId)
                 if (event != null) {
                     database.eventDao().deleteEvent(event)
+                    GpxPersistenceUtil.deleteEventWeather(context, eventId)
 
                     // Refresh events after deletion
                     val events = loadEventsWithDetails(0, (currentPage + 1) * currentPageSize)

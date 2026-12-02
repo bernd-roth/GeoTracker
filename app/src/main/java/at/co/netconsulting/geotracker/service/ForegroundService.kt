@@ -26,6 +26,7 @@ import at.co.netconsulting.geotracker.R
 import at.co.netconsulting.geotracker.data.Metrics
 import at.co.netconsulting.geotracker.data.LapTimeData
 import at.co.netconsulting.geotracker.data.WeatherResponse
+import at.co.netconsulting.geotracker.data.RouteWeatherData
 import at.co.netconsulting.geotracker.data.HeartRateData
 import at.co.netconsulting.geotracker.data.BarometerData
 import at.co.netconsulting.geotracker.data.DisciplineTransitionData
@@ -48,6 +49,7 @@ import at.co.netconsulting.geotracker.location.CustomLocationListener
 import at.co.netconsulting.geotracker.sensor.BarometerSensorService
 import at.co.netconsulting.geotracker.sensor.RunningCadenceTracker
 import at.co.netconsulting.geotracker.service.WeatherEventBusHandler
+import at.co.netconsulting.geotracker.tools.GpxPersistenceUtil
 import at.co.netconsulting.geotracker.tools.Tools
 import at.co.netconsulting.geotracker.tools.BarometerUtils
 import at.co.netconsulting.geotracker.tools.GeocodingHelper
@@ -760,7 +762,10 @@ class ForegroundService : Service() {
         }
     }
 
-    private fun createBackgroundCoroutine(eventIdDeferred: CompletableDeferred<Int>) {
+    private fun createBackgroundCoroutine(
+        eventIdDeferred: CompletableDeferred<Int>,
+        routeWeather: RouteWeatherData? = null
+    ) {
         serviceScope.launch {
             try {
                 isServiceStarted = true
@@ -824,6 +829,7 @@ class ForegroundService : Service() {
                     eventIdDeferred.complete(eventId)
                 } else {
                     eventId = createNewEvent(database, userId)
+                    routeWeather?.let { GpxPersistenceUtil.saveEventWeather(this@ForegroundService, eventId, it) }
                     eventIdDeferred.complete(eventId)
 
                     // Create initial discipline transition for multisport races
@@ -2485,7 +2491,10 @@ class ForegroundService : Service() {
                 createBackgroundCoroutine(eventIdDeferred)
             } else {
                 // Create new event
-                createBackgroundCoroutine(eventIdDeferred)
+                val routeWeather = if (intent?.getBooleanExtra("hasImportedGpx", false) == true) {
+                    GpxPersistenceUtil.loadWeatherOverlay(this)
+                } else null
+                createBackgroundCoroutine(eventIdDeferred, routeWeather)
             }
 
             serviceScope.launch {

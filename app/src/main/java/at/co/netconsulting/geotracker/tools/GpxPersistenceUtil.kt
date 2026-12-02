@@ -183,13 +183,25 @@ object GpxPersistenceUtil {
      */
     fun loadWeatherOverlay(context: Context): RouteWeatherData? {
         val prefs = getPrefs(context)
-        val isWeatherActive = prefs.getBoolean(KEY_WEATHER_ACTIVE, false)
+        if (!prefs.getBoolean(KEY_WEATHER_ACTIVE, false)) return null
+        return parseWeatherOverlay(prefs.getString(KEY_WEATHER_OVERLAY, null))
+    }
 
-        if (!isWeatherActive) {
-            return null
-        }
+    private fun eventWeatherPrefs(context: Context): SharedPreferences =
+        context.getSharedPreferences("EventWeatherForecasts", Context.MODE_PRIVATE)
 
-        val jsonString = prefs.getString(KEY_WEATHER_OVERLAY, null)
+    fun saveEventWeather(context: Context, eventId: Int, weather: RouteWeatherData) {
+        eventWeatherPrefs(context).edit().putString(eventId.toString(), gson.toJson(weather)).apply()
+    }
+
+    fun loadEventWeather(context: Context, eventId: Int): RouteWeatherData? =
+        parseWeatherOverlay(eventWeatherPrefs(context).getString(eventId.toString(), null))
+
+    fun deleteEventWeather(context: Context, eventId: Int) {
+        eventWeatherPrefs(context).edit().remove(eventId.toString()).apply()
+    }
+
+    private fun parseWeatherOverlay(jsonString: String?): RouteWeatherData? {
         return if (jsonString != null) {
             try {
                 val weatherData = gson.fromJson(jsonString, RouteWeatherData::class.java)

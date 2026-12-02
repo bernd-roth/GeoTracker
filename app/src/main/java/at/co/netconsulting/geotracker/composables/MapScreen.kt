@@ -57,6 +57,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,7 +81,7 @@ import at.co.netconsulting.geotracker.data.LocationData
 import at.co.netconsulting.geotracker.data.LtPhaseChanged
 import at.co.netconsulting.geotracker.data.LtTestResult
 import at.co.netconsulting.geotracker.data.Metrics
-import at.co.netconsulting.geotracker.data.RouteRerunData
+import at.co.netconsulting.geotracker.data.RouteRerunPlayback
 import at.co.netconsulting.geotracker.data.RouteDisplayData
 import at.co.netconsulting.geotracker.data.RouteWeatherData
 import at.co.netconsulting.geotracker.data.WingsForLifeUpdate
@@ -102,6 +103,8 @@ import at.co.netconsulting.geotracker.service.FollowingService
 import at.co.netconsulting.geotracker.service.ForegroundService
 import at.co.netconsulting.geotracker.tools.Tools
 import at.co.netconsulting.geotracker.tools.GpxPersistenceUtil
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -404,16 +407,19 @@ private fun progressForNearestRoutePoint(
 fun MapScreen(
     onNavigateToSettings: () -> Unit,
     routeToDisplay: RouteDisplayData?,
-    onRouteDisplayed: () -> Unit,
+    onRouteCleared: () -> Unit,
     getCurrentGpsStatus: () -> GpsStatus,
-    routeRerunData: RouteRerunData? = null,
-    onRouteRerunCompleted: () -> Unit = {},
+    routeRerunPlayback: RouteRerunPlayback? = null,
+    onRouteRerunCleared: () -> Unit = {},
     importedGpxTrack: ImportedGpxTrack? = null,
     onGpxTrackDisplayed: () -> Unit = {}
 ) {
     android.util.Log.d("MapScreen", "MapScreen composable recomposing...")
 
     val context = LocalContext.current
+    val routeRerunData = routeRerunPlayback?.route
+    val hasSelectedEventRoute = routeToDisplay != null || routeRerunData != null
+    val showingEventRoute by rememberUpdatedState(hasSelectedEventRoute)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var hasInitializedMapCenter by remember { mutableStateOf(false) }
 
@@ -548,14 +554,6 @@ fun MapScreen(
         )
     }
 
-    // Rerun mode state - disables live GPS updates during route reruns
-    var isRerunModeEnabled by remember {
-        mutableStateOf(
-            context.getSharedPreferences("MapSettings", Context.MODE_PRIVATE)
-                .getBoolean("rerun_mode_enabled", false)
-        )
-    }
-
     // Create a reference to hold the MapView
     val mapViewRef = remember { mutableStateOf<MapView?>(null) }
 
@@ -574,8 +572,8 @@ fun MapScreen(
     // Weather overlay references
     val weatherPolylineOverlays = remember { mutableStateOf<List<Polyline>?>(null) }
     val weatherIconMarkers = remember { mutableStateOf<List<Marker>?>(null) }
-    var showWeatherLegend by remember { mutableStateOf(false) }
     var weatherOverlayTrigger by remember { mutableStateOf(0) }
+    var eventRouteWeather by remember { mutableStateOf<RouteWeatherData?>(null) }
 
     // New state for route display
     var displayedRoute by remember { mutableStateOf<RouteDisplayData?>(null) }
@@ -604,10 +602,9 @@ fun MapScreen(
     val routeFlagsRef = remember { mutableStateOf<RecordingFlags?>(null) }
 
     // Route rerun animation state
-    var isRunningRerun by remember { mutableStateOf(false) }
-    var rerunProgress by remember { mutableStateOf(0f) }
-    var rerunRequest by remember(routeRerunData) { mutableLongStateOf(0L) }
-    var showRerunSpeedLegend by remember(routeRerunData) { mutableStateOf(true) }
+    val rerunProgress = routeRerunPlayback?.progress ?: 0f
+    val isRunningRerun by rememberUpdatedState(routeRerunPlayback != null && rerunProgress < 1f)
+    var rerunRequest by remember(routeRerunPlayback) { mutableLongStateOf(0L) }
     val rerunOverlayRef = remember { mutableStateOf<RerunSpeedOverlay?>(null) }
     val rerunPositionMarkerRef = remember { mutableStateOf<Marker?>(null) }
 
@@ -825,9 +822,9 @@ fun MapScreen(
     fun triggerMyLocationLogic() {
         // Only trigger if conditions are met and either not following others or recording own event
         val shouldTrigger = if (followingState.isFollowing) {
-            isRecording && isFollowingLocation && !isRunningRerun && !showRouteDisplayIndicator && !isRerunModeEnabled
+            isRecording && isFollowingLocation && !isRunningRerun && !showRouteDisplayIndicator
         } else {
-            isFollowingLocation && !isRunningRerun && !showRouteDisplayIndicator && !isRerunModeEnabled
+            isFollowingLocation && !isRunningRerun && !showRouteDisplayIndicator
         }
 
         if (shouldTrigger) {
@@ -857,13 +854,13 @@ fun MapScreen(
             }
             Timber.d("My Location logic triggered programmatically")
         } else {
-            Timber.d("My Location logic NOT triggered - following others: ${followingState.isFollowing}, recording: $isRecording, conditions: $isFollowingLocation, rerun: $isRunningRerun, showRoute: $showRouteDisplayIndicator, rerunMode: $isRerunModeEnabled")
+            Timber.d("My Location logic NOT triggered - following others: ${followingState.isFollowing}, recording: $isRecording, conditions: $isFollowingLocation, rerun: $isRunningRerun, showRoute: $showRouteDisplayIndicator")
         }
     }
 
     // Function to auto-follow followed users
     fun autoFollowUsers() {
-        if (isAutoFollowingUsers && followingState.isFollowing && !showRouteDisplayIndicator) {
+        if (isAutoFollowingUsers && followingState.isFollowing && !showingEventRoute) {
             // Get current positions of followed users
             val followedUserPositions = followingState.followedUserTrails.values
                 .mapNotNull { trail -> trail.lastOrNull() }
@@ -1021,6 +1018,8 @@ fun MapScreen(
                 waypointOverlayRef.value?.updateWaypoints(emptyList())
                 Timber.d("No waypoints found for event $eventId")
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Timber.e(e, "Error loading waypoints for event $eventId")
             waypointOverlayRef.value?.updateWaypoints(emptyList())
@@ -1038,7 +1037,6 @@ fun MapScreen(
             }
             weatherPolylineOverlays.value = null
             weatherIconMarkers.value = null
-            showWeatherLegend = false
             mapView.invalidate()
             Timber.d("Cleared weather overlays from map")
         }
@@ -1072,7 +1070,7 @@ fun MapScreen(
     }
 
     // Function to clear all tracks from map
-    fun clearAllTracksFromMap() {
+    fun clearAllTracksFromMap(clearPersistedTrack: Boolean = true) {
         mapViewRef.value?.let { mapView ->
             // Clear GPX track overlay
             gpxTrackOverlayRef.value?.let { overlay ->
@@ -1113,16 +1111,52 @@ fun MapScreen(
         }
 
         // Clear persistence
-        GpxPersistenceUtil.clearImportedGpxTrack(context)
-        GpxPersistenceUtil.clearWeatherOverlay(context)
+        if (clearPersistedTrack) {
+            GpxPersistenceUtil.clearImportedGpxTrack(context)
+            GpxPersistenceUtil.clearWeatherOverlay(context)
+        }
 
         // Clear weather overlays from map
         clearWeatherOverlays()
 
         displayedRoute = null
         showRouteDisplayIndicator = false
-        isRunningRerun = false
-        rerunProgress = 0f
+    }
+
+    fun prepareEventRoute(eventId: Int?) {
+        // Older recordings can still have their forecast in the last recording's map data.
+        val lastEventId = context.getSharedPreferences("CurrentEvent", Context.MODE_PRIVATE)
+            .getInt("last_event_id", -1)
+        if (!isRecording && eventId != null && eventId == lastEventId &&
+            GpxPersistenceUtil.hasImportedGpxTrack(context) &&
+            GpxPersistenceUtil.loadEventWeather(context, eventId) == null
+        ) {
+            GpxPersistenceUtil.loadWeatherOverlay(context)?.let {
+                GpxPersistenceUtil.saveEventWeather(context, eventId, it)
+            }
+        }
+        clearAllTracksFromMap(clearPersistedTrack = !isRecording)
+        eventRouteWeather = eventId?.let { GpxPersistenceUtil.loadEventWeather(context, it) }
+        weatherOverlayTrigger++
+    }
+
+    fun CoroutineScope.showEventRouteFlags(mapView: MapView, points: List<GeoPoint>, eventId: Int?) {
+        val flags = RecordingFlags(mapView)
+        routeFlagsRef.value = flags
+        val startPoint = points.first()
+        val endPoint = points.last()
+        flags.update(startPoint, endPoint, recording = false, stats = null)
+        launch {
+            val stats = eventId?.let {
+                database.metricDao().observeRecordingStats(it).first()
+            } ?: RecordingStats(null, null, null)
+            val distance = stats.distance ?: withContext(Dispatchers.Default) {
+                points.asSequence().zipWithNext { a, b -> a.distanceToAsDouble(b) }.sum()
+            }
+            if (routeFlagsRef.value === flags) {
+                flags.update(startPoint, endPoint, recording = false, stats = stats.copy(distance = distance))
+            }
+        }
     }
 
     // Set tap callbacks on waypoint overlays so tapping a waypoint opens the popup
@@ -1135,7 +1169,7 @@ fun MapScreen(
     LaunchedEffect(Unit) {
         android.util.Log.d("MapScreen", "Track monitoring LaunchedEffect started")
         while (true) {
-            if (isMapInitialized) {
+            if (isMapInitialized && !showingEventRoute) {
                 android.util.Log.d("MapScreen", "Track monitoring: map is initialized, checking timestamp...")
                 val currentTimestamp = GpxPersistenceUtil.getTrackTimestamp(context)
 
@@ -1189,10 +1223,10 @@ fun MapScreen(
     }
 
     // Simplified initial loading
-    LaunchedEffect(isMapInitialized) {
+    LaunchedEffect(isMapInitialized, hasSelectedEventRoute) {
         android.util.Log.d("MapScreen", "Initial loading LaunchedEffect - isMapInitialized: $isMapInitialized")
 
-        if (isMapInitialized) {
+        if (isMapInitialized && !hasSelectedEventRoute) {
             // Initialize the timestamp tracking
             lastTrackTimestamp.value = GpxPersistenceUtil.getTrackTimestamp(context)
 
@@ -1205,96 +1239,37 @@ fun MapScreen(
         }
     }
 
-    // Load and display weather overlay reactively
-    LaunchedEffect(isMapInitialized, currentImportedTrack, weatherOverlayTrigger) {
-        android.util.Log.d("MapScreen", "Weather overlay LaunchedEffect ENTRY - isMapInitialized: $isMapInitialized, currentImportedTrack: ${currentImportedTrack?.filename}, trigger: $weatherOverlayTrigger")
+    LaunchedEffect(mapViewRef.value, currentImportedTrack, weatherOverlayTrigger, hasSelectedEventRoute) {
+        val mapView = mapViewRef.value ?: return@LaunchedEffect
+        clearWeatherOverlays()
+        val weather = if (hasSelectedEventRoute) {
+            eventRouteWeather
+        } else {
+            GpxPersistenceUtil.loadWeatherOverlay(context)
+        } ?: return@LaunchedEffect
 
-        if (isMapInitialized) {
-            delay(300) // Small delay to ensure map is ready
-
-            android.util.Log.d("MapScreen", "Weather overlay LaunchedEffect triggered - currentImportedTrack: ${currentImportedTrack?.filename}")
-
-            // Check if we have weather overlay data
-            val hasWeatherOverlay = GpxPersistenceUtil.hasWeatherOverlay(context)
-            android.util.Log.d("MapScreen", "hasWeatherOverlay check result: $hasWeatherOverlay")
-
-            if (hasWeatherOverlay) {
-                val weatherData = GpxPersistenceUtil.loadWeatherOverlay(context)
-                if (weatherData != null) {
-                    try {
-                        mapViewRef.value?.let { mapView ->
-                            android.util.Log.d("MapScreen", "Loading weather overlay with ${weatherData.weatherForecasts.size} forecasts")
-
-                            // Remove existing weather overlays
-                            weatherPolylineOverlays.value?.forEach { mapView.overlays.remove(it) }
-                            weatherIconMarkers.value?.forEach { mapView.overlays.remove(it) }
-
-                            // Create temperature heatmap overlay
-                            val tempOverlay = WeatherOverlay(weatherData)
-                            val polylines = tempOverlay.createTemperatureOverlay(mapView)
-
-                            // Add polylines at the beginning (so they're below other overlays)
-                            polylines.forEach { polyline ->
-                                mapView.overlays.add(0, polyline)
-                            }
-                            weatherPolylineOverlays.value = polylines
-                            android.util.Log.d("MapScreen", "Added ${polylines.size} temperature polyline segments")
-
-                            // Create weather condition icon markers
-                            val iconsOverlay = WeatherIconsOverlay(context, weatherData)
-                            val markers = iconsOverlay.createWeatherMarkers(mapView)
-
-                            // Add markers to map
-                            markers.forEach { marker ->
-                                mapView.overlays.add(marker)
-                            }
-                            weatherIconMarkers.value = markers
-                            android.util.Log.d("MapScreen", "Added ${markers.size} weather condition markers")
-
-                            showWeatherLegend = markers.isNotEmpty() || polylines.isNotEmpty()
-                            mapView.invalidate()
-
-                            android.util.Log.d("MapScreen", "Weather overlay loaded successfully")
-                        }
-                    } catch (e: Exception) {
-                        android.util.Log.e("MapScreen", "Error loading weather overlay", e)
-                    }
-                } else {
-                    // No weather data, clear overlays
-                    clearWeatherOverlays()
-                }
-            } else {
-                // No weather overlay in persistence, clear any existing overlays
-                clearWeatherOverlays()
-            }
+        try {
+            val polylines = WeatherOverlay(weather).createTemperatureOverlay(mapView)
+            val markers = WeatherIconsOverlay(context, weather).createWeatherMarkers(mapView)
+            mapView.overlays.addAll(0, polylines)
+            mapView.overlays.addAll(markers)
+            weatherPolylineOverlays.value = polylines
+            weatherIconMarkers.value = markers
+            mapView.invalidate()
+        } catch (e: Exception) {
+            Timber.e(e, "Error loading weather overlay")
         }
     }
 
     // Handle route display when routeToDisplay changes
-    LaunchedEffect(routeToDisplay) {
+    LaunchedEffect(routeToDisplay, mapViewRef.value) {
         Timber.d("LaunchedEffect triggered with routeToDisplay: ${routeToDisplay?.let { "points=${it.points.size}, eventId=${it.eventId}" } ?: "null"}")
-        if (routeToDisplay != null && routeToDisplay.points.isNotEmpty()) {
-            // Content selected from Events replaces the previously displayed recording.
-            clearAllTracksFromMap()
+        if (routeToDisplay != null && routeToDisplay.points.isNotEmpty() && mapViewRef.value != null) {
+            prepareEventRoute(routeToDisplay.eventId)
             displayedRoute = routeToDisplay
             showRouteDisplayIndicator = true
 
             mapViewRef.value?.let { mapView ->
-                // Clear any existing rerun track when displaying a regular route
-                rerunOverlayRef.value?.let { rerunOverlay ->
-                    mapView.overlays.remove(rerunOverlay)
-                    Timber.d("Cleared rerun track when displaying regular route")
-                }
-                rerunOverlayRef.value = null
-
-                rerunPositionMarkerRef.value?.let { marker ->
-                    mapView.overlays.remove(marker)
-                    Timber.d("Cleared rerun position marker when displaying regular route")
-                }
-                rerunPositionMarkerRef.value = null
-                
-                clearDisplayedRouteOverlays(mapView)
-
                 // Create route overlay(s) based on visualization type
                 val routePolylines = mutableListOf<Polyline>()
                 if (routeToDisplay.showSlopeColors && !routeToDisplay.metrics.isNullOrEmpty()) {
@@ -1329,28 +1304,13 @@ fun MapScreen(
 
                 // Add directional arrows along the route
                 routeDirectionArrowMarkersRef.value = DirectionArrowHelper.addDirectionArrows(mapView, routeToDisplay.points)
-                val flags = RecordingFlags(mapView)
-                routeFlagsRef.value = flags
-                val startPoint = routeToDisplay.points.first()
-                val endPoint = routeToDisplay.points.last()
-                flags.update(startPoint, endPoint, recording = false, stats = null)
-                launch {
-                    val stats = routeToDisplay.eventId?.let {
-                        database.metricDao().observeRecordingStats(it).first()
-                    } ?: RecordingStats(null, null, null)
-                    val distance = stats.distance ?: withContext(Dispatchers.Default) {
-                        routeToDisplay.points.asSequence().zipWithNext { a, b -> a.distanceToAsDouble(b) }.sum()
-                    }
-                    if (routeFlagsRef.value === flags) {
-                        flags.update(startPoint, endPoint, recording = false, stats = stats.copy(distance = distance))
-                    }
-                }
+                showEventRouteFlags(mapView, routeToDisplay.points, routeToDisplay.eventId)
 
                 // Load waypoints for the route if we have an event ID
                 Timber.d("RouteDisplayData eventId: ${routeToDisplay.eventId}")
                 routeToDisplay.eventId?.let { eventId ->
                     Timber.d("About to load waypoints for route display event $eventId")
-                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+                    launch {
                         loadWaypointsForEvent(eventId)
                     }
                 } ?: run {
@@ -1396,160 +1356,70 @@ fun MapScreen(
                 }
             }
 
-            // Notify that route has been displayed
-            onRouteDisplayed()
         }
     }
 
     // Handle rerun mode changes - disable/enable location overlay following
-    LaunchedEffect(isRerunModeEnabled) {
+    LaunchedEffect(isRunningRerun, mapViewRef.value) {
         locationOverlayRef.value?.let { overlay ->
-            if (isRerunModeEnabled && overlay.isFollowLocationEnabled) {
+            if (isRunningRerun && overlay.isFollowLocationEnabled) {
                 overlay.disableFollowLocation()
                 Timber.d("Disabled location overlay following due to rerun mode activation")
-            } else if (!isRerunModeEnabled && isFollowingLocation && !overlay.isFollowLocationEnabled && !showRouteDisplayIndicator) {
+            } else if (!isRunningRerun && isFollowingLocation && !overlay.isFollowLocationEnabled && !showRouteDisplayIndicator) {
                 overlay.enableFollowLocation()
                 Timber.d("Re-enabled location overlay following due to rerun mode deactivation")
             }
         }
     }
 
-    // A new request replays the selected track without returning to Events.
-    LaunchedEffect(routeRerunData, rerunRequest, mapViewRef.value) {
-        if (routeRerunData != null && routeRerunData.isRerun && routeRerunData.points.isNotEmpty() && mapViewRef.value != null) {
-            // Content selected from Events replaces the previously displayed recording.
-            clearAllTracksFromMap()
+    // The playback keeps its progress while the Map tab is away.
+    LaunchedEffect(routeRerunPlayback, rerunRequest, mapViewRef.value) {
+        val playback = routeRerunPlayback ?: return@LaunchedEffect
+        val route = playback.route
+        val mapView = mapViewRef.value ?: return@LaunchedEffect
+        if (!route.isRerun || route.points.isEmpty()) return@LaunchedEffect
 
-            // Auto-enable rerun mode when starting route rerun
-            isRerunModeEnabled = true
-            context.getSharedPreferences("MapSettings", Context.MODE_PRIVATE)
-                .edit()
-                .putBoolean("rerun_mode_enabled", true)
-                .apply()
-            Toast.makeText(context, "Rerun mode auto-enabled", Toast.LENGTH_SHORT).show()
-            
-            isRunningRerun = true
-            rerunProgress = 0f
+        prepareEventRoute(route.eventId)
+        val speeds = withContext(Dispatchers.IO) {
+            route.eventId?.let { database.metricDao().getMetricsForEvent(it).map { metric -> metric.speed } }
+                .orEmpty()
+        }
+        val rerunOverlay = RerunSpeedOverlay(route.points, speeds)
+        mapView.overlays.add(rerunOverlay)
+        rerunOverlayRef.value = rerunOverlay
+        showEventRouteFlags(mapView, route.points, route.eventId)
+        locationOverlayRef.value?.disableFollowLocation()
+        mapView.controller.setZoom(15.0)
 
-            mapViewRef.value?.let { mapView ->
-                // Remove existing rerun overlay
-                rerunOverlayRef.value?.let { existingOverlay ->
-                    mapView.overlays.remove(existingOverlay)
-                }
-                rerunPositionMarkerRef.value?.let { existingMarker ->
-                    mapView.overlays.remove(existingMarker)
-                }
-                rerunPositionMarkerRef.value = null
+        route.eventId?.let { eventId -> launch { loadWaypointsForEvent(eventId) } }
 
-                // Load full speed data even when the event card's details were not expanded.
-                val speeds = withContext(Dispatchers.IO) {
-                    routeRerunData.eventId?.let { eventId ->
-                        database.metricDao().getMetricsForEvent(eventId).map { it.speed }
-                    }.orEmpty()
-                }
-                val rerunOverlay = RerunSpeedOverlay(routeRerunData.points, speeds)
-                mapView.overlays.add(rerunOverlay)
-                rerunOverlayRef.value = rerunOverlay
+        val distance = route.totalDistance ?: route.points.asSequence()
+            .zipWithNext { a, b -> a.distanceToAsDouble(b) }.sum()
+        val durationMs = distance.toLong().coerceAtLeast(2000L)
+        val startingProgress = playback.progress
+        val startedAt = android.os.SystemClock.elapsedRealtime()
 
-                // Calculate animation time: 1 second per kilometer, minimum 2 seconds
-                // Use pre-calculated distance if available, otherwise calculate it (for backwards compatibility)
-                val totalDistance = routeRerunData.totalDistance ?: run {
-                    var calculatedDistance = 0.0
-                    for (i in 1 until routeRerunData.points.size) {
-                        calculatedDistance += routeRerunData.points[i-1].distanceToAsDouble(routeRerunData.points[i])
-                    }
-                    calculatedDistance
-                }
-                val totalAnimationMs = ((totalDistance / 1000.0) * 1000).toLong().coerceAtLeast(2000L)
-                
-                // Center map and load waypoints
-                mapView.controller.setCenter(routeRerunData.points[0])
-                mapView.controller.setZoom(15.0)
-                
-                routeRerunData.eventId?.let { eventId ->
-                    kotlinx.coroutines.GlobalScope.launch {
-                        loadWaypointsForEvent(eventId)
-                    }
-                }
-                
-                // Animation loop
-                val startTime = System.currentTimeMillis()
-                while (isRunningRerun && isActive && System.currentTimeMillis() - startTime < totalAnimationMs) {
-                    val elapsed = System.currentTimeMillis() - startTime
-                    val progress = elapsed.toFloat() / totalAnimationMs
-                    val clampedProgress = progress.coerceIn(0f, 1f)
-                    rerunProgress = clampedProgress
-                    
-                    val currentPosition = rerunPointAtProgress(routeRerunData.points, clampedProgress)
-                    rerunOverlay.showProgress(clampedProgress, currentPosition)
-                    rerunPositionMarkerRef.value = showRerunPositionMarker(
-                        mapView,
-                        rerunPositionMarkerRef.value,
-                        currentPosition
-                    )
-                    mapView.controller.setCenter(currentPosition)
-                    mapView.invalidate()
-                    delay(50)
-                }
-
-                // Animation completed - show full route
-                if (isRunningRerun && isActive) {
-                    rerunOverlay.showProgress(1f, routeRerunData.points.last())
-                    rerunPositionMarkerRef.value = showRerunPositionMarker(
-                        mapView,
-                        rerunPositionMarkerRef.value,
-                        routeRerunData.points.last()
-                    )
-                    mapView.invalidate()
-                    
-                    isRunningRerun = false
-                    rerunProgress = 1f
-                    
-                    // Auto-disable rerun mode when route rerun completes
-                    isRerunModeEnabled = false
-                    context.getSharedPreferences("MapSettings", Context.MODE_PRIVATE)
-                        .edit()
-                        .putBoolean("rerun_mode_enabled", false)
-                        .apply()
-                    Toast.makeText(context, "Rerun mode auto-disabled", Toast.LENGTH_SHORT).show()
-                    
-                    // Keep auto-follow disabled after rerun completion
-                    // This prevents the hair-cross button from activating automatically
-                    isFollowingLocation = false
-                    saveAutoFollowState(false)
-                    locationOverlayRef.value?.let { overlay ->
-                        overlay.disableFollowLocation()
-                    }
-                }
+        while (true) {
+            val elapsed = android.os.SystemClock.elapsedRealtime() - startedAt
+            val progress = (startingProgress + elapsed.toFloat() / durationMs).coerceAtMost(1f)
+            val position = rerunPointAtProgress(route.points, progress)
+            rerunOverlay.showProgress(progress, position)
+            rerunPositionMarkerRef.value = showRerunPositionMarker(mapView, rerunPositionMarkerRef.value, position)
+            mapView.controller.setCenter(position)
+            mapView.invalidate()
+            if (progress == 1f) {
+                isFollowingLocation = false
+                saveAutoFollowState(false)
             }
-        } else if (routeRerunData == null) {
-            // Clear rerun state
-            mapViewRef.value?.let { mapView ->
-                rerunOverlayRef.value?.let { overlay ->
-                    mapView.overlays.remove(overlay)
-                    mapView.invalidate()
-                }
-                rerunPositionMarkerRef.value?.let { marker ->
-                    mapView.overlays.remove(marker)
-                    mapView.invalidate()
-                }
-            }
-            rerunOverlayRef.value = null
-            rerunPositionMarkerRef.value = null
-            isRunningRerun = false
-            rerunProgress = 0f
-            
-            // Auto-disable rerun mode when clearing rerun state
-            isRerunModeEnabled = false
-            context.getSharedPreferences("MapSettings", Context.MODE_PRIVATE)
-                .edit()
-                .putBoolean("rerun_mode_enabled", false)
-                .apply()
+            playback.progress = progress
+            if (progress == 1f) break
+            delay(50)
         }
     }
 
     // Handle following state changes - center map on followed users when following starts
-    LaunchedEffect(followingState.isFollowing, followingState.followedUsers) {
+    LaunchedEffect(mapViewRef.value, followingState.isFollowing, followingState.followedUsers, hasSelectedEventRoute) {
+        if (showingEventRoute) return@LaunchedEffect
         if (followingState.isFollowing && followingState.followedUsers.isNotEmpty()) {
             // Get positions of followed users from activeUsers data
             val followedUserPositions = activeUsers.filter { user ->
@@ -1692,10 +1562,10 @@ fun MapScreen(
                 // Handle auto-follow functionality - conditional based on following state and recording status
                 val shouldAutoFollow = if (followingState.isFollowing) {
                     // When following other users, only auto-follow if we're also recording our own event
-                    isRecording && isFollowingLocation && metrics.latitude != 0.0 && metrics.longitude != 0.0 && !isRunningRerun && !showRouteDisplayIndicator && !isRerunModeEnabled
+                    isRecording && isFollowingLocation && metrics.latitude != 0.0 && metrics.longitude != 0.0 && !isRunningRerun && !showRouteDisplayIndicator
                 } else {
                     // When not following other users, use normal auto-follow logic
-                    isFollowingLocation && metrics.latitude != 0.0 && metrics.longitude != 0.0 && !isRunningRerun && !showRouteDisplayIndicator && !isRerunModeEnabled
+                    isFollowingLocation && metrics.latitude != 0.0 && metrics.longitude != 0.0 && !isRunningRerun && !showRouteDisplayIndicator
                 }
 
                 if (shouldAutoFollow) {
@@ -1715,10 +1585,10 @@ fun MapScreen(
                         }
 
                         locationOverlayRef.value?.let { overlay ->
-                            if (!overlay.isFollowLocationEnabled && !isRerunModeEnabled && !showRouteDisplayIndicator) {
+                            if (!overlay.isFollowLocationEnabled && !isRunningRerun && !showRouteDisplayIndicator) {
                                 overlay.enableFollowLocation()
                                 Timber.d("Re-enabled overlay follow location during location update")
-                            } else if (overlay.isFollowLocationEnabled && (isRerunModeEnabled || showRouteDisplayIndicator)) {
+                            } else if (overlay.isFollowLocationEnabled && (isRunningRerun || showRouteDisplayIndicator)) {
                                 overlay.disableFollowLocation()
                                 Timber.d("Disabled overlay follow location due to rerun mode or route display")
                             }
@@ -1732,14 +1602,14 @@ fun MapScreen(
                 }
 
                 // Force path updates when recording - ignore viewport restrictions
-                if (showPath && currentEventId.value > 0 && isRecording) {
+                if (showPath && currentEventId.value > 0 && isRecording && !showingEventRoute) {
                     mapViewRef.value?.let { mapView ->
                         // ALWAYS force update during recording - bypass all similarity checks
                         pathTracker.updatePathForViewport(mapView, forceUpdate = true)
 
                         // Additional immediate refresh for good measure
                         Handler(Looper.getMainLooper()).postDelayed({
-                            pathTracker.refreshPath(mapView)
+                            if (!showingEventRoute) pathTracker.refreshPath(mapView)
                             Timber.d("Additional path refresh after location update")
                         }, 100)
                     }
@@ -1761,8 +1631,8 @@ fun MapScreen(
     }
 
     // Periodic path updates during recording to ensure path always appears
-    LaunchedEffect(isRecording, showPath, currentEventId.value) {
-        if (isRecording && showPath && currentEventId.value > 0) {
+    LaunchedEffect(isRecording, showPath, currentEventId.value, hasSelectedEventRoute) {
+        if (isRecording && showPath && currentEventId.value > 0 && !hasSelectedEventRoute) {
             while (isRecording && showPath && currentEventId.value > 0) {
                 delay(2000) // Update every 2 seconds during recording
 
@@ -1954,7 +1824,7 @@ fun MapScreen(
                     }
                 }, 500)
 
-                if (showPath && isRecording && !followingState.isFollowing) {
+                if (showPath && isRecording && !followingState.isFollowing && !showingEventRoute) {
                     mapViewRef.value?.let { mapView ->
                         pathTracker.updatePathForViewport(mapView, forceUpdate = true)
                     }
@@ -1990,7 +1860,7 @@ fun MapScreen(
             while (true) {
                 delay(10000) // Check every 10 seconds
 
-                if (isFollowingLocation && !isRerunModeEnabled) {
+                if (isFollowingLocation && !isRunningRerun) {
                     locationOverlayRef.value?.let { overlay ->
                         // Check if overlay follow should be enabled based on following state and recording status
                         val shouldEnableOverlay = if (followingState.isFollowing) {
@@ -2032,7 +1902,7 @@ fun MapScreen(
     }
 
     // Update followed users overlay when following state changes AND auto-follow users
-    LaunchedEffect(followingState.followedUserTrails) {
+    LaunchedEffect(followedUsersOverlayRef.value, followingState.followedUserTrails) {
         followedUsersOverlayRef.value?.updateFollowedUsersWithTrails(followingState.followedUserTrails)
 
         // Auto-follow users when their positions update
@@ -2081,7 +1951,8 @@ fun MapScreen(
     // Initialize or clean up path tracker with immediate updates. Finishing a recording
     // deliberately leaves its final path and waypoints visible until replacement content
     // is requested.
-    LaunchedEffect(showPath, currentEventId.value, isRecording, isMapInitialized) {
+    LaunchedEffect(showPath, currentEventId.value, isRecording, isMapInitialized, hasSelectedEventRoute) {
+        if (hasSelectedEventRoute) return@LaunchedEffect
         if (showPath && currentEventId.value > 0) {
             mapViewRef.value?.let { mapView ->
                 pathTracker.initialize(mapView)
@@ -2424,7 +2295,7 @@ fun MapScreen(
                         enableMyLocation()
 
                         // Only enable follow location if not displaying a route
-                        if (isFollowingLocation && !isRunningRerun && !isRerunModeEnabled && routeToDisplay == null) {
+                        if (isFollowingLocation && !showingEventRoute) {
                             enableFollowLocation()
                             Timber.d("Initial enableFollowLocation() called")
                         } else if (routeToDisplay != null) {
@@ -2520,7 +2391,7 @@ fun MapScreen(
                             }
 
                             // Keep retained and live paths correctly sampled for the viewport.
-                            if (showPath && currentEventId.value > 0) {
+                            if (showPath && currentEventId.value > 0 && !showingEventRoute) {
                                 pathTracker.updatePathForViewport(this@apply, forceUpdate = true)
                             }
                             return true
@@ -2528,7 +2399,7 @@ fun MapScreen(
 
                         override fun onZoom(event: ZoomEvent?): Boolean {
                             // Keep retained and live paths correctly sampled for the viewport.
-                            if (showPath && currentEventId.value > 0) {
+                            if (showPath && currentEventId.value > 0 && !showingEventRoute) {
                                 pathTracker.updatePathForViewport(this@apply, forceUpdate = true)
                             }
                             return true
@@ -2642,6 +2513,8 @@ fun MapScreen(
                             }
                             displayedRoute = null
                             showRouteDisplayIndicator = false
+                            eventRouteWeather = null
+                            onRouteCleared()
 
                             // Re-enable auto-follow if not recording
                             if (!isRecording) {
@@ -2808,6 +2681,7 @@ fun MapScreen(
                         onClick = {
                             // Clear the rerun track
                             mapViewRef.value?.let { mapView ->
+                                clearDisplayedRouteOverlays(mapView)
                                 rerunOverlayRef.value?.let { overlay ->
                                     mapView.overlays.remove(overlay)
                                     mapView.invalidate()
@@ -2820,17 +2694,8 @@ fun MapScreen(
                             rerunOverlayRef.value = null
                             rerunPositionMarkerRef.value = null
                             
-                            // Clear waypoints when closing rerun dialog
-                            waypointOverlayRef.value?.updateWaypoints(emptyList())
-                            
-                            // Auto-disable rerun mode when manually clearing rerun
-                            isRerunModeEnabled = false
-                            context.getSharedPreferences("MapSettings", Context.MODE_PRIVATE)
-                                .edit()
-                                .putBoolean("rerun_mode_enabled", false)
-                                .apply()
-                            
-                            onRouteRerunCompleted()
+                            eventRouteWeather = null
+                            onRouteRerunCleared()
                         },
                         modifier = Modifier.size(24.dp)
                     ) {
@@ -2859,7 +2724,7 @@ fun MapScreen(
                 Spacer(modifier = Modifier.height(8.dp))
             }
             // Auto-follow indicator above My Location button (hidden during route rerun, when viewing route, or in rerun mode)
-            if ((isFollowingLocation || isAutoFollowingUsers) && hasInitializedMapCenter && !isRunningRerun && !showRouteDisplayIndicator && !isRerunModeEnabled) {
+            if ((isFollowingLocation || isAutoFollowingUsers) && hasInitializedMapCenter && !isRunningRerun && !showRouteDisplayIndicator) {
                 Surface(
                     shape = CircleShape,
                     color = if (isAutoFollowingUsers) Color.Green.copy(alpha = 0.8f) else Color.Blue.copy(alpha = 0.8f),
@@ -2880,7 +2745,7 @@ fun MapScreen(
                 modifier = Modifier.size(56.dp),
                 shape = CircleShape,
                 color = when {
-                    isRunningRerun || showRouteDisplayIndicator || isRerunModeEnabled -> Color.Gray // Disabled during route rerun, when viewing route, or in rerun mode
+                    isRunningRerun || showRouteDisplayIndicator -> Color.Gray // Disabled during route rerun, when viewing route, or in rerun mode
                     isAutoFollowingUsers -> Color.Green
                     isFollowingLocation -> Color.Blue
                     else -> Color.White
@@ -2895,7 +2760,7 @@ fun MapScreen(
                             Timber.d("My Location button clicked - current states: followLocation=$isFollowingLocation, followUsers=$isAutoFollowingUsers, rerun=$isRunningRerun, showingRoute=$showRouteDisplayIndicator")
 
                             // Disable button functionality during route rerun, when viewing route, or in rerun mode
-                            if (isRunningRerun || showRouteDisplayIndicator || isRerunModeEnabled) {
+                            if (isRunningRerun || showRouteDisplayIndicator) {
                                 Timber.d("My Location button disabled during route rerun, route display, or rerun mode")
                                 return@clickable
                             }
@@ -2930,14 +2795,13 @@ fun MapScreen(
                         imageVector = Icons.Default.MyLocation,
                         contentDescription = when {
                             isRunningRerun -> "Disabled during route rerun"
-                            isRerunModeEnabled -> "Disabled in rerun mode"
                             showRouteDisplayIndicator -> "Disabled while viewing route"
                             isAutoFollowingUsers -> "Switch to My Location"
                             isFollowingLocation -> "Disable Auto-Follow"
                             else -> "Enable Auto-Follow"
                         },
                         tint = when {
-                            isRunningRerun || showRouteDisplayIndicator || isRerunModeEnabled -> Color.DarkGray
+                            isRunningRerun || showRouteDisplayIndicator -> Color.DarkGray
                             isAutoFollowingUsers || isFollowingLocation -> Color.White
                             else -> Color.Black
                         }
@@ -3517,7 +3381,10 @@ fun MapScreen(
                     shadowElevation = 8.dp
                 ) {
                     IconButton(
-                        onClick = { rerunRequest++ },
+                        onClick = {
+                            routeRerunPlayback?.progress = 0f
+                            rerunRequest++
+                        },
                         enabled = canRerun,
                         modifier = Modifier.fillMaxSize()
                     ) {
@@ -3532,18 +3399,18 @@ fun MapScreen(
                 Surface(
                     modifier = Modifier.size(56.dp),
                     shape = CircleShape,
-                    color = if (showRerunSpeedLegend) Color(0xFF4CAF50) else Color.White,
+                    color = if (routeRerunPlayback?.showSpeedLegend == true) Color(0xFF4CAF50) else Color.White,
                     shadowElevation = 8.dp
                 ) {
                     IconToggleButton(
-                        checked = showRerunSpeedLegend,
-                        onCheckedChange = { showRerunSpeedLegend = it },
+                        checked = routeRerunPlayback?.showSpeedLegend == true,
+                        onCheckedChange = { routeRerunPlayback?.showSpeedLegend = it },
                         modifier = Modifier.fillMaxSize()
                     ) {
                         Icon(
                             imageVector = Icons.Default.Speed,
-                            contentDescription = if (showRerunSpeedLegend) "Hide speed legend" else "Show speed legend",
-                            tint = if (showRerunSpeedLegend) Color.White else Color.Gray
+                            contentDescription = if (routeRerunPlayback?.showSpeedLegend == true) "Hide speed legend" else "Show speed legend",
+                            tint = if (routeRerunPlayback?.showSpeedLegend == true) Color.White else Color.Gray
                         )
                     }
                 }
@@ -3673,7 +3540,7 @@ fun MapScreen(
         }
 
         // Keep the optional speed key above the altitude profile.
-        if (rerunOverlayRef.value != null && showRerunSpeedLegend) {
+        if (rerunOverlayRef.value != null && routeRerunPlayback?.showSpeedLegend == true) {
             CompactRerunSpeedLegend(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -3894,6 +3761,9 @@ fun MapScreen(
                     GpxPersistenceUtil.loadWeatherOverlay(context)
                 } else null
                 clearAllTracksFromMap()
+                eventRouteWeather = null
+                onRouteCleared()
+                onRouteRerunCleared()
                 currentEventId.value = -1
 
                 // Handle imported track

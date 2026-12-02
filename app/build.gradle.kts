@@ -17,7 +17,7 @@ android {
         minSdk = 29
         targetSdk = 34
         versionCode = 5
-        versionName = "11.20 (26-11-2026: Display heatmap in 'Events' tab)"
+        versionName = "11.21 (26-11-2026: Restore route display with weather forecast, follow-runner)"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
