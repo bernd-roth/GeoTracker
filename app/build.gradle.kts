@@ -17,7 +17,7 @@ android {
         minSdk = 29
         targetSdk = 34
         versionCode = 5
-        versionName = "11.21 (26-11-2026: Restore route display with weather forecast, follow-runner)"
+        versionName = "11.22 (03-12-2026: Detailed weather stats shown even if temperature below 0°C)"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true

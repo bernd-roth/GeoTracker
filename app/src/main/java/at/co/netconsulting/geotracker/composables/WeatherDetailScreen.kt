@@ -65,10 +65,7 @@ fun WeatherDetailScreen(
     onBackClick: () -> Unit
 ) {
     // Filter metrics that have temperature data
-    val validMetrics = metrics.filter { metric ->
-        val temp = metric.temperature
-        temp != null && temp > 0f
-    }
+    val validMetrics = metrics.filter { it.temperature?.isFinite() == true }
 
     Scaffold(
         topBar = {
@@ -176,7 +173,7 @@ fun WeatherDetailScreen(
 
 @Composable
 fun WeatherStatsSummary(metrics: List<Metric>) {
-    val temperatures = metrics.mapNotNull { it.temperature?.let { it1 -> if (it1 > 0f) it.temperature else null } }
+    val temperatures = metrics.mapNotNull { it.temperature }.filter { it.isFinite() }
     val minTemp = temperatures.minOrNull() ?: 0f
     val maxTemp = temperatures.maxOrNull() ?: 0f
     val avgTemp = if (temperatures.isNotEmpty()) temperatures.sum() / temperatures.size else 0f
@@ -620,8 +617,7 @@ fun InteractiveTemperatureVsAltitudeScatterPlot(
     // Filter metrics that have both temperature and elevation data
     val validMetrics = remember(metrics) {
         metrics.filter { metric ->
-            val temp = metric.temperature
-            temp != null && temp > 0f && metric.elevation > 0f
+            metric.temperature?.isFinite() == true && metric.elevation > 0f
         }
     }
 
@@ -966,7 +962,7 @@ private fun findClosestWeatherDistancePoint(
 }
 
 private fun findClosestWeatherAltitudePoint(
-    validMetrics: List<Metric>, // Already filtered for temperature > 0 && elevation > 0
+    validMetrics: List<Metric>,
     clickOffset: Offset,
     canvasSize: Size
 ): WeatherAltitudeInfo? {

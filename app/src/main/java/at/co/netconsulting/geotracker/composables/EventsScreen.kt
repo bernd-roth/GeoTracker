@@ -3330,7 +3330,7 @@ fun EventCard(
                     Spacer(modifier = Modifier.height(4.dp))
 
                     // Check if we have temperature data in metrics for consistent behavior
-                    val hasTemperatureData = event.metrics.any { it.temperature != null && it.temperature!! > 0f }
+                    val hasTemperatureData = event.metrics.any { it.temperature?.isFinite() == true }
 
                     // Make the weather section clickable similar to heart rate
                     Column(
@@ -3371,7 +3371,7 @@ fun EventCard(
 
                     if (event.weather != null && !event.weather.temperature.isNaN()) {
                         // Calculate temperature statistics from metrics if available
-                        val temperatures = event.metrics.mapNotNull { it.temperature }.filter { !it.isNaN() }
+                        val temperatures = event.metrics.mapNotNull { it.temperature }.filter { it.isFinite() }
 
                         if (temperatures.isNotEmpty() && temperatures.size > 1) {
                             // Show min/max/avg only if we have multiple temperature readings
