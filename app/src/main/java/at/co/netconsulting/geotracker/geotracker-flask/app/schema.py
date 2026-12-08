@@ -39,7 +39,8 @@ def ensure_database_schema(app):
         db.session.execute(text("""
             ALTER TABLE IF EXISTS session_media
             ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION,
-            ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION
+            ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION,
+            ADD COLUMN IF NOT EXISTS location_checked BOOLEAN NOT NULL DEFAULT FALSE
         """))
         db.session.commit()
         app.logger.info("Database schema verified")

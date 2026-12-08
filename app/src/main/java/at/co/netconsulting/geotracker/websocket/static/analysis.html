@@ -101,6 +101,22 @@
         }
 
         /* ── Media section (inside summary panel) ────────────────── */
+        .route-media-marker {
+            width: 36px;
+            height: 36px;
+            padding: 0;
+            border: 2px solid white;
+            border-radius: 50%;
+            background: #673ab7;
+            color: white;
+            font: 18px/1 Arial, sans-serif;
+            box-shadow: 0 1px 4px rgba(0,0,0,0.45);
+            cursor: pointer;
+        }
+        .route-media-marker:focus-visible {
+            outline: 3px solid black;
+            outline-offset: 2px;
+        }
         .media-section {
             border-top: 1px solid var(--border-color);
             margin-top: 4px;

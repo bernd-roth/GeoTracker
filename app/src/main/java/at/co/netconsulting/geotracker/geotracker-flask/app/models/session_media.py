@@ -17,6 +17,7 @@ class SessionMedia(db.Model):
     thumbnail_generated = db.Column(db.Boolean, default=False)
     latitude = db.Column(db.Float, nullable=True)
     longitude = db.Column(db.Float, nullable=True)
+    location_checked = db.Column(db.Boolean, nullable=False, server_default=db.false())
     caption = db.Column(db.Text, nullable=True)
     sort_order = db.Column(db.Integer, default=0)
     created_at = db.Column(db.DateTime(timezone=True), default=datetime.utcnow)

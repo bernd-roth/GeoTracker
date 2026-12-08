@@ -212,6 +212,7 @@ def upload_media(session_id):
             thumbnail_generated=thumbnail_generated,
             caption=caption,
             sort_order=sort_order,
+            location_checked=True,
             latitude=location[0] if location else None,
             longitude=location[1] if location else None
         )
@@ -237,6 +238,24 @@ def upload_media(session_id):
         return jsonify({'success': False, 'error': str(e)}), 500
 
 
+def recover_media_locations(media_list):
+    for item in media_list:
+        if item.location_checked or valid_coordinates(item.latitude, item.longitude) is not None:
+            continue
+        try:
+            original, _ = get_file_paths(item.media_uuid, item.file_extension)
+            if not os.path.isfile(original):
+                continue
+            location = extract_media_location(original, item.media_type, retry_read_errors=True)
+        except (OSError, ImportError, subprocess.TimeoutExpired):
+            continue
+        if location is not None:
+            item.latitude, item.longitude = location
+        item.location_checked = True
+    if db.session.dirty:
+        db.session.commit()
+
+
 @media_bp.route('/sessions/<session_id>/media', methods=['GET'])
 def list_session_media(session_id):
     """List all media for a session."""
@@ -246,6 +265,7 @@ def list_session_media(session_id):
         return jsonify({'success': False, 'error': 'Session not found'}), 404
 
     media_list = SessionMedia.query.filter_by(session_id=session_id).order_by(SessionMedia.sort_order, SessionMedia.created_at).all()
+    recover_media_locations(media_list)
 
     return jsonify({
         'success': True,

@@ -24,7 +24,7 @@ def parse_video_location(value):
     return valid_coordinates(*match.groups()) if match else None
 
 
-def extract_media_location(path, media_type):
+def extract_media_location(path, media_type, *, retry_read_errors=False):
     try:
         if media_type == 'image':
             from PIL import Image
@@ -56,6 +56,9 @@ def extract_media_location(path, media_type):
                         location = parse_video_location(value)
                         if location is not None:
                             return location
+    except (FileNotFoundError, PermissionError, ImportError, subprocess.TimeoutExpired):
+        if retry_read_errors:
+            raise
     except Exception:
         # Missing, malformed, or unsupported metadata is normal for attachments.
         pass

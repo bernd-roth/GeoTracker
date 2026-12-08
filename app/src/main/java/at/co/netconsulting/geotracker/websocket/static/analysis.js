@@ -15,6 +15,7 @@ let hoverMarker       = null;
 let hoverMarkerOnMap  = false;
 let currentTrack      = [];       // [{lat,lon,alt,speed,hr,distance,ts,lap,slope,ele_gain}]
 let currentSessionId  = null;
+let sessionRequestId  = 0;
 let elevChart         = null;
 let speedChart        = null;
 let hrChart           = null;
@@ -30,6 +31,7 @@ let currentTheme      = localStorage.getItem('theme') || 'light';
 let browserVisible    = true;
 let lightboxItems     = [];       // current session's media list
 let lightboxIndex     = 0;
+const mediaMarkers    = [];
 let infoPopup         = null;     // chart hover info popup element
 let searchDebounceTimer = null;   // debounce timer for server-side search
 let isSearchActive      = false;  // true when showing server search results
@@ -322,6 +324,8 @@ function renderSessionList(sessions) {
 // SESSION SELECTION
 // ─────────────────────────────────────────────────────────────
 async function selectSession(sessionId) {
+    const requestId = ++sessionRequestId;
+    renderMedia([]);
     clearSplitSelection();
     currentSessionId = sessionId;
     // Clear any previous range selection
@@ -358,6 +362,7 @@ async function selectSession(sessionId) {
             mediaResp.ok ? mediaResp.json() : Promise.resolve({ data: { media: [] } })
         ]);
 
+        if (requestId !== sessionRequestId) return;
         currentTrack = trackJson.data.points;
 
         if (map.isStyleLoaded()) {
@@ -389,6 +394,7 @@ async function selectSession(sessionId) {
 
             summary = addTrackAggregatesToSummary(summary, aggregatePoints);
         }
+        if (requestId !== sessionRequestId) return;
         currentSportType = summary.sport_type || '';
         document.getElementById('summaryTitle').textContent =
             summary.event_name || formatDate(summary.start_date_time) || 'Summary';
@@ -400,6 +406,7 @@ async function selectSession(sessionId) {
         renderMedia(mediaJson.data.media);
 
     } catch (err) {
+        if (requestId !== sessionRequestId) return;
         console.error('selectSession failed:', err);
         document.getElementById('summaryContent').innerHTML =
             '<p style="text-align:center;padding:20px;color:var(--accent-red);font-size:12px;font-family:Arial,sans-serif">Failed to load session.</p>';
@@ -614,8 +621,7 @@ function jumpToSplitStart(startDistance) {
     // Track and lap API distances are both in kilometers.
     const point = currentTrack.find(point =>
         Number.isFinite(point.distance) && point.distance >= startDistance &&
-        Number.isFinite(point.lat) && point.lat >= -90 && point.lat <= 90 &&
-        Number.isFinite(point.lon) && point.lon >= -180 && point.lon <= 180
+        validCoordinates(point.lat, point.lon)
     );
     if (!point) return;
 
@@ -1021,13 +1027,42 @@ function applyEffortMode() {
     hrChart.update('none');
 }
 
+function validCoordinates(latitude, longitude) {
+    return Number.isFinite(latitude) && Math.abs(latitude) <= 90 &&
+        Number.isFinite(longitude) && Math.abs(longitude) <= 180;
+}
+
+function addMediaMarker(item, index) {
+    if (!validCoordinates(item.latitude, item.longitude)) return;
+
+    const isVideo = item.media_type === 'video';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'route-media-marker';
+    button.textContent = isVideo ? '▶' : '▣';
+    button.title = `Open ${isVideo ? 'video' : 'photo'} ${index + 1}${item.caption ? ' — ' + item.caption : ''}`;
+    button.setAttribute('aria-label', button.title);
+    button.addEventListener('click', event => {
+        event.stopPropagation();
+        openLightbox(index);
+    });
+
+    const marker = new maplibregl.Marker({ element: button })
+        .setLngLat([item.longitude, item.latitude])
+        .addTo(map);
+    mediaMarkers.push(marker);
+}
+
 function renderMedia(mediaList) {
+    mediaMarkers.forEach(marker => marker.remove());
+    mediaMarkers.length = 0;
     // Remove any previous media section
     const existing = document.querySelector('.media-section');
     if (existing) existing.remove();
 
     lightboxItems = mediaList || [];
     if (lightboxItems.length === 0) return;
+    lightboxItems.forEach(addMediaMarker);
 
     const thumbsHtml = lightboxItems.map((m, i) => {
         const isVideo  = m.media_type === 'video';
