@@ -32,7 +32,7 @@ let browserVisible    = true;
 let lightboxItems     = [];       // current session's media list
 let lightboxIndex     = 0;
 const mediaMarkers    = [];
-let infoPopup         = null;     // chart hover info popup element
+let infoPopup         = null;     // chart point info popup element
 let searchDebounceTimer = null;   // debounce timer for server-side search
 let isSearchActive      = false;  // true when showing server search results
 let currentLaps         = [];     // recorded laps for the selected session
@@ -728,19 +728,18 @@ function renderCharts(points) {
         title: { display: true, text: 'Distance (km)', color: 'var(--text-muted)', font: { size: 10 } }
     };
 
-    const onHover = (evt, elements) => {
+    const onHover = (_evt, elements) => {
         if (elements && elements.length > 0) {
-            const idx = elements[0].index;
-            updateHoverMarker(idx);
-            showInfoPopup(evt, currentTrack[idx]);
+            updateHoverMarker(elements[0].index);
         } else {
             hideInfoPopup();
         }
     };
 
-    const onClick = (_evt, elements) => {
+    const onClick = (evt, elements) => {
         if (!elements || elements.length === 0) return;
         const idx = elements[0].index;
+        showInfoPopup(evt, points[idx]);
         handleRangeClick(idx);
     };
 

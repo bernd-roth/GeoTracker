@@ -629,27 +629,8 @@ function initCharts() {
                 min: 0
             }
         },
-        onHover: (event, activeElements) => {
-            console.log('🎯 CHART HOVER EVENT FIRED:', {
-                elementCount: activeElements.length,
-                hasEvent: !!event,
-                eventType: event?.type,
-                chartCanvas: event?.native?.target?.id || 'unknown'
-            });
-
-            addDebugMessage(`Chart hover event triggered with ${activeElements.length} active elements`, 'interaction');
-
-            if (event.native && event.native.target) {
-                event.native.target.style.cursor = activeElements.length > 0 ? 'pointer' : 'default';
-            }
-
-            handleChartHover(event, activeElements, 'altitude');
-        },
-        onClick: (event, activeElements) => {
-            console.log('🎯 CHART CLICK EVENT FIRED:', activeElements.length, 'elements');
-            addDebugMessage(`Chart click event triggered with ${activeElements.length} active elements`, 'interaction');
-            handleChartClick(event, activeElements, 'altitude');
-        }
+        onHover: handleChartHover,
+        onClick: handleChartClick
     };
 
     try {
@@ -678,26 +659,6 @@ function initCharts() {
                     text: 'Speed (km/h)'
                 }
             }
-        },
-        onHover: (event, activeElements) => {
-            console.log('🎯 SPEED CHART HOVER EVENT FIRED:', {
-                elementCount: activeElements.length,
-                hasEvent: !!event,
-                chartCanvas: event?.native?.target?.id || 'unknown'
-            });
-
-            addDebugMessage(`Speed chart hover event triggered with ${activeElements.length} active elements`, 'interaction');
-
-            if (event.native && event.native.target) {
-                event.native.target.style.cursor = activeElements.length > 0 ? 'pointer' : 'default';
-            }
-
-            handleChartHover(event, activeElements, 'speed');
-        },
-        onClick: (event, activeElements) => {
-            console.log('🎯 SPEED CHART CLICK EVENT FIRED:', activeElements.length, 'elements');
-            addDebugMessage(`Speed chart click event triggered with ${activeElements.length} active elements`, 'interaction');
-            handleChartClick(event, activeElements, 'speed');
         }
     };
 
@@ -728,15 +689,6 @@ function initCharts() {
                     text: 'Heart Rate (bpm)'
                 }
             }
-        },
-        onHover: (event, activeElements) => {
-            if (event.native && event.native.target) {
-                event.native.target.style.cursor = activeElements.length > 0 ? 'pointer' : 'default';
-            }
-            handleChartHover(event, activeElements, 'heartrate');
-        },
-        onClick: (event, activeElements) => {
-            handleChartClick(event, activeElements, 'heartrate');
         }
     };
 
@@ -776,9 +728,7 @@ function initCharts() {
                         grid: { drawOnChartArea: false },
                         title: { display: true, text: 'Altitude (m)' }
                     }
-                },
-                onHover: (event, elements) => handleChartHover(event, elements, 'hrAltitude'),
-                onClick: (event, elements) => handleChartClick(event, elements, 'hrAltitude')
+                }
             }
         }
     );
@@ -847,145 +797,26 @@ function createInfoPopup() {
     }
 }
 
-function handleChartHover(event, activeElements, chartType) {
-    console.log(`🔍 handleChartHover called for ${chartType} chart:`, {
-        activeElementsCount: activeElements ? activeElements.length : 0,
-        hasEvent: !!event,
-        infoPopupExists: !!infoPopup
-    });
-
-    if (!activeElements || activeElements.length === 0) {
-        console.log('❌ No active elements, hiding hover effects');
+function handleChartHover(_event, [element], chart) {
+    chart.canvas.style.cursor = element ? 'pointer' : 'default';
+    if (!element) {
         hideHoverMarker();
         hideInfoPopup();
         return;
     }
 
-    try {
-        const element = activeElements[0];
-        const datasetIndex = element.datasetIndex;
-        const dataIndex = element.index;
-
-        console.log(`📊 Processing hover:`, {
-            datasetIndex,
-            dataIndex,
-            chartType
-        });
-
-        const chart = chartType === 'altitude' ? altitudeChart : chartType === 'heartrate' ? hrChart : chartType === 'hrAltitude' ? hrAltitudeChart : speedChart;
-        const dataset = chart.data.datasets[datasetIndex];
-
-        if (!dataset) {
-            console.log('❌ No dataset found at index:', datasetIndex);
-            addDebugMessage(`No dataset found at index ${datasetIndex}`, 'warning');
-            return;
-        }
-
-        console.log(`📈 Found dataset:`, {
-            label: dataset.label,
-            dataLength: dataset.data ? dataset.data.length : 0
-        });
-
-        let sessionId = getBaseSessionId(dataset.sessionId || dataset.label);
-        let sessionTrackPoints = trackPoints[sessionId];
-
-        if (!sessionTrackPoints) {
-            if (sessionId.includes('_') && sessionId !== 'GPX Track') {
-                const parts = sessionId.split('_');
-                if (parts.length > 1) {
-                    const extractedId = parts.slice(1).join('_');
-                    sessionTrackPoints = trackPoints[extractedId];
-                    if (sessionTrackPoints) {
-                        sessionId = extractedId;
-                        console.log('✅ Found using extracted ID:', sessionId);
-                    }
-                }
-            }
-        }
-
-        if (!sessionTrackPoints) {
-            console.log('❌ No track points found. Available sessions:', Object.keys(trackPoints));
-            addDebugMessage(`No track points found for session: ${sessionId}`, 'warning');
-            return;
-        }
-
-        if (!sessionTrackPoints[dataIndex]) {
-            console.log('❌ No track point at index:', dataIndex, 'of', sessionTrackPoints.length);
-            addDebugMessage(`No track point at index ${dataIndex}`, 'warning');
-            return;
-        }
-
-        const point = sessionTrackPoints[dataIndex];
-
-        console.log(`📍 Found point:`, {
-            lat: point.lat,
-            lng: point.lng,
-            distance: point.distance,
-            altitude: point.altitude
-        });
-
-        showHoverMarker(point.lat, point.lng, sessionId);
-        showInfoPopup(event, point, sessionId, chartType);
-
-        console.log('✅ Hover processing completed successfully');
-        addDebugMessage(`Hover successful - Session: ${sessionId}, Point: ${dataIndex}`, 'interaction');
-
-    } catch (error) {
-        console.error('❌ Error in handleChartHover:', error);
-        addDebugMessage(`Hover error: ${error.message}`, 'error');
-    }
+    const dataset = chart.data.datasets[element.datasetIndex];
+    const point = dataset.trackPoints[element.index];
+    showHoverMarker(point.lat, point.lng, dataset.sessionId);
 }
 
-function handleChartClick(event, activeElements, chartType) {
-    if (!activeElements || activeElements.length === 0) return;
+function handleChartClick(event, [element], chart) {
+    if (!element) return;
 
-    const element = activeElements[0];
-    const datasetIndex = element.datasetIndex;
-    const dataIndex = element.index;
-
-    const chart = chartType === 'altitude' ? altitudeChart : chartType === 'heartrate' ? hrChart : chartType === 'hrAltitude' ? hrAltitudeChart : speedChart;
-    const dataset = chart.data.datasets[datasetIndex];
-
-    if (!dataset) return;
-
-    let sessionId = getBaseSessionId(dataset.sessionId || dataset.label);
-    let sessionTrackPoints = trackPoints[sessionId];
-
-    if (!sessionTrackPoints) {
-        if (sessionId.includes('_') && sessionId !== 'GPX Track') {
-            const parts = sessionId.split('_');
-            if (parts.length > 1) {
-                const extractedId = parts.slice(1).join('_');
-                sessionTrackPoints = trackPoints[extractedId];
-                if (sessionTrackPoints) {
-                    sessionId = extractedId;
-                }
-            }
-        }
-    }
-
-    if (!sessionTrackPoints) {
-        const availableKeys = Object.keys(trackPoints);
-        for (const key of availableKeys) {
-            if (key.includes(sessionId) || sessionId.includes(key)) {
-                sessionTrackPoints = trackPoints[key];
-                sessionId = key;
-                break;
-            }
-        }
-
-        if (!sessionTrackPoints) return;
-    }
-
-    if (!sessionTrackPoints[dataIndex]) return;
-
-    const point = sessionTrackPoints[dataIndex];
-
-    // Validate coordinates before using them
-    if (!isValidCoordinate(point.lat, point.lng)) {
-        addDebugMessage(`Invalid coordinates in chart click: lat=${point.lat}, lng=${point.lng}`, 'warning');
-        return;
-    }
+    const dataset = chart.data.datasets[element.datasetIndex];
+    const point = dataset.trackPoints[element.index];
+    const sessionId = dataset.sessionId;
+    showInfoPopup(event, point, sessionId, chart.canvas.id);
 
     // Use MapLibre GL JS jumpTo method
     try {
@@ -994,7 +825,7 @@ function handleChartClick(event, activeElements, chartType) {
             zoom: Math.max(map.getZoom(), 15)
         });
 
-        addDebugMessage(`Chart click - Centered map on Session: ${sessionId}, Point: ${dataIndex}`, 'interaction');
+        addDebugMessage(`Chart click - Centered map on Session: ${sessionId}, Point: ${element.index}`, 'interaction');
     } catch (error) {
         addDebugMessage(`Error centering map on chart click: ${error.message}`, 'error');
     }
@@ -2519,6 +2350,7 @@ function updateCharts(sessionId) {
             borderColor: sessionColor,
             backgroundColor: sessionColor + '20',
             fill: false,
+            trackPoints: segment,
             data: altitudeData,
             pointRadius: 0,
             pointHoverRadius: 6,
@@ -2532,6 +2364,7 @@ function updateCharts(sessionId) {
             borderColor: sessionColor,
             backgroundColor: sessionColor + '20',
             fill: false,
+            trackPoints: segment,
             data: speedData,
             pointRadius: 0,
             pointHoverRadius: 6,
@@ -2540,12 +2373,11 @@ function updateCharts(sessionId) {
 
         // Add heart rate dataset if HR data exists
         if (hasHR && hrChart) {
-            const hrData = segment
-                .filter(point => point.heartRate > 0)
-                .map(point => ({
-                    x: point.distance,
-                    y: point.heartRate
-                }));
+            const hrPoints = segment.filter(point => point.heartRate > 0);
+            const hrData = hrPoints.map(point => ({
+                x: point.distance,
+                y: point.heartRate
+            }));
 
             if (hrData.length > 0) {
                 hrChart.data.datasets.push({
@@ -2554,6 +2386,7 @@ function updateCharts(sessionId) {
                     borderColor: '#F44336',
                     backgroundColor: 'rgba(244, 67, 54, 0.15)',
                     fill: true,
+                    trackPoints: hrPoints,
                     data: hrData,
                     pointRadius: 0,
                     pointHoverRadius: 6,
@@ -2580,6 +2413,7 @@ function updateCharts(sessionId) {
                     backgroundColor: 'rgba(160,160,160,0.12)',
                     borderWidth: 1,
                     fill: true,
+                    trackPoints: segment,
                     data: altOverlayData,
                     pointRadius: 0,
                     pointHoverRadius: 0,
