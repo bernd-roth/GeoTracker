@@ -17,7 +17,7 @@ android {
         minSdk = 29
         targetSdk = 34
         versionCode = 5
-        versionName = "11.22 (03-12-2026: Detailed weather stats shown even if temperature below 0°C)"
+        versionName = "11.23 (09-12-2026: Mini-map is just shown when you are recording your own activity too)"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true

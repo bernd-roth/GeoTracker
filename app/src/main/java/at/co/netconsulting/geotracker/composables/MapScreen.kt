@@ -3557,8 +3557,8 @@ fun MapScreen(
             )
         }
 
-        // Mini-map preview of followed user - bottom left
-        if (followingState.isFollowing && followingState.followedUserTrails.isNotEmpty()) {
+        // Show the followed runner in a mini-map during the viewer's own recording.
+        if (isRecording && followingState.isFollowing) {
             val firstFollowedSessionId = followingState.followedUsers.firstOrNull()
             val firstTrail = firstFollowedSessionId?.let { followingState.followedUserTrails[it] }
             if (firstTrail != null && firstTrail.isNotEmpty()) {
