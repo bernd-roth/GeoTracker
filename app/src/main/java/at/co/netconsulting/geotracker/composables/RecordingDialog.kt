@@ -363,8 +363,7 @@ fun RecordingDialog(
     gpsStatus: GpsStatus,
     onSave: (String, String, SportMetadata, String, String, Boolean, HeartRateSensorDevice?, Boolean, ImportedGpxTrack?, Boolean, String, Int?) -> Unit,
     onDismiss: () -> Unit,
-    onWeatherOverlayChanged: () -> Unit = {},
-    currentLocation: GeoPoint? = null
+    onWeatherOverlayChanged: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var stageGroupName by remember { mutableStateOf("") }
@@ -670,12 +669,27 @@ fun RecordingDialog(
                     .height(800.dp) // Increased height to accommodate track selection
                     .verticalScroll(rememberScrollState())
             ) {
-                RecordingPreviewMap(
-                    track = importedGpxTrack,
-                    weatherData = weatherData.takeIf { showWeatherOverlay },
-                    showOpponent = enableGhostRacer,
-                    reverseDirection = reverseDirection,
-                    currentLocation = currentLocation
+                OutlinedTextField(
+                    value = eventName,
+                    onValueChange = { eventName = it },
+                    label = { Text("Event Name *") },
+                    placeholder = { Text("Required field") },
+                    isError = eventName.trim().isEmpty(),
+                    supportingText = {
+                        if (eventName.trim().isEmpty()) {
+                            Text("Event name is required (current date will be used if empty)")
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                    singleLine = true
+                )
+                StageGroupFields(
+                    groupName = stageGroupName,
+                    stageOrder = stageOrder,
+                    onGroupNameChange = { stageGroupName = it },
+                    onStageOrderChange = { stageOrder = it }
                 )
 
                 // GPS Status Card
@@ -840,10 +854,15 @@ fun RecordingDialog(
                     }
                 }
 
-                // Weather Forecast Card - only show when track is selected
-                if (importedGpxTrack != null) {
+                importedGpxTrack?.let { track ->
+                    RecordingPreviewMap(
+                        track = track,
+                        weatherData = weatherData.takeIf { showWeatherOverlay },
+                        showOpponent = enableGhostRacer,
+                        reverseDirection = reverseDirection
+                    )
                     WeatherPreviewCard(
-                        track = importedGpxTrack!!,
+                        track = track,
                         weatherData = weatherData,
                         isLoading = isWeatherLoading,
                         errorMessage = weatherErrorMessage,
@@ -860,26 +879,6 @@ fun RecordingDialog(
                         onWeatherOverlayChanged = onWeatherOverlayChanged
                     )
                 }
-
-                StageGroupFields(stageGroupName, stageOrder,
-                    { stageGroupName = it }, { stageOrder = it })
-                // Event name field
-                OutlinedTextField(
-                    value = eventName,
-                    onValueChange = { eventName = it },
-                    label = { Text("Event Name *") },
-                    placeholder = { Text("Required field") },
-                    isError = eventName.trim().isEmpty(),
-                    supportingText = {
-                        if (eventName.trim().isEmpty()) {
-                            Text("Event name is required (current date will be used if empty)")
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp),
-                    singleLine = true
-                )
 
                 // Event date field with date picker
                 Row(

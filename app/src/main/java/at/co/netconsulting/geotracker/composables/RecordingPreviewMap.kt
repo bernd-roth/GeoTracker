@@ -33,18 +33,19 @@ import org.osmdroid.views.overlay.Polyline
 /** Shows the recording setup without starting a recording or intercepting dialog scrolling. */
 @Composable
 fun RecordingPreviewMap(
-    track: ImportedGpxTrack?,
+    track: ImportedGpxTrack,
     weatherData: RouteWeatherData?,
     showOpponent: Boolean,
     reverseDirection: Boolean,
-    currentLocation: GeoPoint?,
     modifier: Modifier = Modifier
 ) {
+    if (track.points.isEmpty()) return
+
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val mapRef = remember { arrayOfNulls<MapView>(1) }
     // Bound preview work for large imports, retaining both endpoints.
-    val points = remember(track?.points, reverseDirection) {
-        val original = track?.points.orEmpty()
+    val points = remember(track.points, reverseDirection) {
+        val original = track.points
         val step = (original.size / 1500 + 1)
         val sampled = original.filterIndexed { index, _ ->
             index % step == 0 || index == original.lastIndex
@@ -54,14 +55,14 @@ fun RecordingPreviewMap(
     val previewWeather = remember(weatherData, points) {
         weatherData?.copy(routePoints = points)
     }
-    val opponentEnabled = showOpponent && track?.timestamps?.isNotEmpty() == true
+    val opponentEnabled = showOpponent && track.timestamps.isNotEmpty()
 
     Card(modifier = modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Column {
             Text("Recording preview", style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.padding(12.dp))
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
             AndroidView(
-                modifier = Modifier.fillMaxWidth().height(200.dp),
+                modifier = Modifier.fillMaxWidth().height(128.dp),
                 factory = { context ->
                     Configuration.getInstance().load(context, context.getSharedPreferences("osmdroid", 0))
                     MapView(context).apply {
@@ -75,46 +76,34 @@ fun RecordingPreviewMap(
                     }
                 },
                 update = { map ->
-                    val contentKey = listOf(points, previewWeather, opponentEnabled,
-                        currentLocation.takeIf { points.isEmpty() })
+                    val contentKey = listOf(points, previewWeather, opponentEnabled, track.waypoints)
                     if (map.tag != contentKey) {
                         map.tag = contentKey
                         map.overlays.clear()
-                        if (points.isNotEmpty()) {
-                            map.overlays.add(Polyline().apply {
-                                setPoints(points)
-                                outlinePaint.color = AndroidColor.rgb(33, 150, 243)
-                                outlinePaint.strokeWidth = 6f
-                            })
-                            previewWeather?.let { weather ->
-                                map.overlays.addAll(WeatherOverlay(weather).createTemperatureOverlay(map))
-                                map.overlays.addAll(WeatherIconsOverlay(map.context, weather).createWeatherMarkers(map))
-                            }
-                            addPreviewMarker(map, points.last(), "Finish", AndroidColor.rgb(198, 40, 40))
-                            addPreviewMarker(map, points.first(), "Start", AndroidColor.rgb(46, 125, 50))
-                            if (opponentEnabled) {
-                                addPreviewMarker(map, points.first(), "Opponent start", AndroidColor.rgb(123, 31, 162), true)
-                            }
-                            track?.waypoints.orEmpty().forEach { waypoint ->
-                                addPreviewMarker(map, GeoPoint(waypoint.latitude, waypoint.longitude),
-                                    waypoint.name, AndroidColor.rgb(255, 152, 0))
-                            }
-                        } else if (currentLocation != null) {
-                            addPreviewMarker(map, currentLocation, "Your location", AndroidColor.rgb(33, 150, 243))
+                        map.overlays.add(Polyline().apply {
+                            setPoints(points)
+                            outlinePaint.color = AndroidColor.rgb(33, 150, 243)
+                            outlinePaint.strokeWidth = 6f
+                        })
+                        previewWeather?.let { weather ->
+                            map.overlays.addAll(WeatherOverlay(weather).createTemperatureOverlay(map))
+                            map.overlays.addAll(WeatherIconsOverlay(map.context, weather).createWeatherMarkers(map))
                         }
-                        // Fit the route independently of the user's distance from its start.
-                        val fitPoints = points.ifEmpty { listOfNotNull(currentLocation) }
+                        addPreviewMarker(map, points.last(), "Finish", AndroidColor.rgb(198, 40, 40))
+                        addPreviewMarker(map, points.first(), "Start", AndroidColor.rgb(46, 125, 50))
+                        if (opponentEnabled) {
+                            addPreviewMarker(map, points.first(), "Opponent start", AndroidColor.rgb(123, 31, 162), true)
+                        }
+                        track.waypoints.forEach { waypoint ->
+                            addPreviewMarker(map, GeoPoint(waypoint.latitude, waypoint.longitude),
+                                waypoint.name, AndroidColor.rgb(255, 152, 0))
+                        }
                         map.post {
                             if (mapRef[0] === map && map.tag == contentKey) {
-                                if (fitPoints.isEmpty()) {
-                                    map.controller.setZoom(2.0)
-                                    map.controller.setCenter(GeoPoint(0.0, 0.0))
-                                } else {
-                                    map.controller.setCenter(fitPoints.first())
-                                    map.controller.setZoom(16.0)
-                                    if (fitPoints.any { it.distanceToAsDouble(fitPoints.first()) > 1.0 }) {
-                                        map.zoomToBoundingBox(BoundingBox.fromGeoPoints(fitPoints), false, 40, 16.0, null)
-                                    }
+                                map.controller.setCenter(points.first())
+                                map.controller.setZoom(16.0)
+                                if (points.any { it.distanceToAsDouble(points.first()) > 1.0 }) {
+                                    map.zoomToBoundingBox(BoundingBox.fromGeoPoints(points), false, 40, 16.0, null)
                                 }
                             }
                         }
@@ -123,18 +112,15 @@ fun RecordingPreviewMap(
                 }
             )
             Text(
-                text = if (points.isEmpty()) {
-                    if (currentLocation == null) "Waiting for location. Select or import a track to preview it."
-                    else "Your location. Select or import a track to preview it."
-                } else buildString {
-                    append(track?.filename.orEmpty())
+                text = buildString {
+                    append(track.filename)
                     append("\nGreen: start · Red: finish")
                     if (reverseDirection) append(" · Reversed")
                     if (opponentEnabled) append("\nPurple: opponent at start")
                     if (weatherData != null) append("\nWeather: temperature colors and forecast icons")
                 },
                 style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(12.dp)
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
             )
         }
     }

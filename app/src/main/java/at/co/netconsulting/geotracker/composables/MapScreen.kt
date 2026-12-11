@@ -3743,7 +3743,6 @@ fun MapScreen(
     if (showRecordingDialog) {
         RecordingDialog(
             gpsStatus = getCurrentGpsStatus(),
-            currentLocation = lastKnownLocation.value,
             onWeatherOverlayChanged = {
                 // Trigger weather overlay reload
                 weatherOverlayTrigger++

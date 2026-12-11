@@ -17,7 +17,7 @@ android {
         minSdk = 29
         targetSdk = 34
         versionCode = 5
-        versionName = "11.23 (09-12-2026: Mini-map is just shown when you are recording your own activity too)"
+        versionName = "11.24 (11-12-2026: Rearranging fields in new activity)"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
