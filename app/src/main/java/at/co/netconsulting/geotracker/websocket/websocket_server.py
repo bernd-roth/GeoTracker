@@ -1689,6 +1689,7 @@ class TrackingServer:
             for row in rows:
                 tracking_point = {
                     "timestamp": row['received_at'].strftime(self.timestamp_format),
+                    "currentDateTime": row['received_at'].isoformat(),
                     "sessionId": row['session_id'],
                     "firstname": row['firstname'],
                     "lastname": row['lastname'] or '',
@@ -2040,6 +2041,7 @@ class TrackingServer:
             for row in rows:
                 tracking_point = {
                     "timestamp": row['received_at'].strftime(self.timestamp_format),
+                    "currentDateTime": row['received_at'].isoformat(),
                     "sessionId": row['session_id'],
                     "firstname": row['firstname'],
                     "lastname": row['lastname'] or '',

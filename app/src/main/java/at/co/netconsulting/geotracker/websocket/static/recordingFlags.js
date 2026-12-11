@@ -1,5 +1,71 @@
 'use strict';
 
+const recordingFlagClock = new Intl.DateTimeFormat(undefined, {
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+});
+const recordingFlagDetails = new WeakMap();
+
+function getRecordingFlagStats(points, startTime, endTime) {
+    let distanceKm = null;
+    for (const point of points) {
+        if (Number.isFinite(point.distance) && point.distance >= 0) {
+            distanceKm = Math.max(distanceKm ?? 0, point.distance);
+        }
+    }
+    return { startMs: new Date(startTime).getTime(), endMs: new Date(endTime).getTime(), distanceKm };
+}
+
+function formatRecordingFlagDuration(ms) {
+    const totalSeconds = Math.floor(ms / 1000);
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor(totalSeconds / 60) % 60;
+    const seconds = totalSeconds % 60;
+    const pad = value => String(value).padStart(2, '0');
+    if (hours > 0) return `${hours}h ${pad(minutes)}m ${pad(seconds)}s`;
+    if (minutes > 0) return `${minutes}m ${pad(seconds)}s`;
+    return `${seconds}s`;
+}
+
+function formatRecordingFlagDetails(checkered, { startMs, endMs, distanceKm }) {
+    const formatTime = ms => ms > 0 ? recordingFlagClock.format(ms) : 'N/A';
+    if (!checkered) return `Start time: ${formatTime(startMs)}`;
+
+    const duration = startMs > 0 && endMs >= startMs ? formatRecordingFlagDuration(endMs - startMs) : 'N/A';
+    const distance = distanceKm === null ? 'N/A' : `${distanceKm.toFixed(2)} km`;
+    return `End time: ${formatTime(endMs)}\nDuration: ${duration}\nDistance: ${distance}`;
+}
+
+function updateRecordingFlag(map, marker, checkered, coordinates, stats, eventNumber = 1) {
+    if (!marker) {
+        const content = document.createElement('div');
+        const title = document.createElement('strong');
+        title.textContent = checkered ? 'Recording finish' : 'Recording start';
+        const details = document.createElement('div');
+        content.append(title, details);
+
+        const popup = new maplibregl.Popup({ className: 'recording-flag-popup', offset: 32 }).setDOMContent(content);
+        marker = createRecordingFlagMarker(checkered, eventNumber).setLngLat(coordinates).setPopup(popup).addTo(map);
+        recordingFlagDetails.set(marker, details);
+    } else {
+        marker.setLngLat(coordinates);
+    }
+    // Keep an open popup's close button and keyboard focus intact during live updates.
+    const details = recordingFlagDetails.get(marker);
+    const text = formatRecordingFlagDetails(checkered, stats);
+    if (details.textContent !== text) details.textContent = text;
+    return marker;
+}
+
+function addRecordedSessionFlags(map, points) {
+    const first = points[0];
+    const last = points[points.length - 1];
+    const stats = getRecordingFlagStats(points, first.ts, last.ts);
+    return {
+        start: updateRecordingFlag(map, null, false, [first.lon, first.lat], stats),
+        finish: updateRecordingFlag(map, null, true, [last.lon, last.lat], stats)
+    };
+}
+
 // Match the native RecordingFlags geometry, colors, and pole-tip anchors.
 // Opposing flags remain distinguishable when the endpoints coincide.
 function createRecordingFlagMarker(checkered, eventNumber = 1) {

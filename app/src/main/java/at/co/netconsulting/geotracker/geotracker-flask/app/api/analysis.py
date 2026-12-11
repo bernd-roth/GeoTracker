@@ -43,11 +43,10 @@ def _all_session_ids(base):
 
 
 def _m_to_km(meters):
-    """Convert metres to kilometres, return None for None/zero."""
+    """Convert metres to kilometres, preserving missing and zero distances."""
     if meters is None:
         return None
-    v = float(meters)
-    return round(v / 1000.0, 3) if v else None
+    return round(float(meters) / 1000.0, 3)
 
 
 # ─────────────────────────────────────────────────────────────

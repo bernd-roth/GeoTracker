@@ -72,6 +72,12 @@ html {
     width: 100%;
 }
 
+.recording-flag-popup .maplibregl-popup-content {
+    color: #222;
+    padding-right: 24px;
+    white-space: pre-line;
+}
+
 #gpxUpload {
     position: absolute;
     top: 12px;

@@ -87,7 +87,7 @@ function formatDuration(ms) {
     return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
-function parseStartDateTime(raw) {
+function parseTrackingDateTime(raw, timezoneOffsetHours) {
     if (!raw) return null;
     let value = String(raw).trim();
 
@@ -102,8 +102,19 @@ function parseStartDateTime(raw) {
         '$1T$2'
     );
 
-    const d = new Date(value);
+    // Older websocket points carry the device's wall clock in day-month-year order.
+    value = value.replace(/^(\d{2})-(\d{2})-(\d{4}) (\d{2}:\d{2}:\d{2})$/, '$3-$2-$1T$4');
+    const localClock = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
+    const d = Number.isFinite(timezoneOffsetHours) && localClock.test(value)
+        ? new Date(Date.parse(value + 'Z') - timezoneOffsetHours * 3600000)
+        : new Date(value);
     return isNaN(d.getTime()) ? null : d;
+}
+
+function getTrackingPointTimestamp(point) {
+    return parseTrackingDateTime(point.currentDateTime, point.timezoneOffsetHours)
+        || parseTrackingDateTime(point.timestamp, point.timezoneOffsetHours)
+        || new Date(NaN);
 }
 
 function setSessionStartTime(sessionId, timestamp) {
@@ -493,6 +504,9 @@ function initOSMRasterMap() {
         const initialLocation = [0, 0]; // Center of the world
 
         if (map && map.remove) {
+            for (const marker of [...Object.values(startMarkers), ...Object.values(endMarkers)]) marker.remove();
+            startMarkers = {};
+            endMarkers = {};
             map.remove(); // Clean up existing map
         }
 
@@ -1589,8 +1603,8 @@ function handleHistoryBatch(points) {
             averageSlope: parseFloat(point.averageSlope || 0),
             maxUphillSlope: parseFloat(point.maxUphillSlope || 0),
             maxDownhillSlope: parseFloat(point.maxDownhillSlope || 0),
-            timestamp: new Date(point.timestamp.replace(/(\d{2})-(\d{2})-(\d{4})/, '$3-$2-$1')),
-            startDateTime: point.startDateTime || null,
+            timestamp: getTrackingPointTimestamp(point),
+            startDateTime: parseTrackingDateTime(point.startDateTime, point.timezoneOffsetHours)?.toISOString(),
             personName: personName,
             eventName: point.eventName || '',
             sportType: point.sportType || '',
@@ -1750,7 +1764,7 @@ function finalizeBatchProcessing(sessionLapTimes) {
         if (trackPoints[sessionId].length > 0) {
             const firstPoint = trackPoints[sessionId][0];
             const lastPoint = trackPoints[sessionId][trackPoints[sessionId].length - 1];
-            const startDt = parseStartDateTime(firstPoint.startDateTime) || firstPoint.timestamp;
+            const startDt = parseTrackingDateTime(firstPoint.startDateTime) || firstPoint.timestamp;
             setSessionStartTime(sessionId, startDt);
             updateSessionDuration(sessionId, lastPoint.timestamp);
         }
@@ -1881,8 +1895,8 @@ function handlePoint(data) {
         averageSlope: parseFloat(data.averageSlope || 0),
         maxUphillSlope: parseFloat(data.maxUphillSlope || 0),
         maxDownhillSlope: parseFloat(data.maxDownhillSlope || 0),
-        timestamp: new Date(data.timestamp.replace(/(\d{2})-(\d{2})-(\d{4})/, '$3-$2-$1')),
-        startDateTime: data.startDateTime || null,
+        timestamp: getTrackingPointTimestamp(data),
+        startDateTime: parseTrackingDateTime(data.startDateTime, data.timezoneOffsetHours)?.toISOString(),
         personName: personName,
         eventName: data.eventName || '',
         sportType: data.sportType || '',
@@ -1956,7 +1970,7 @@ function handlePoint(data) {
         });
 
         // Set session start time from startDateTime field, fallback to first point's timestamp
-        const startDt = parseStartDateTime(data.startDateTime) || processedPoint.timestamp;
+        const startDt = parseTrackingDateTime(processedPoint.startDateTime) || processedPoint.timestamp;
         setSessionStartTime(sessionId, startDt);
         updateSessionDuration(sessionId, processedPoint.timestamp);
     });
@@ -1998,20 +2012,14 @@ function updateMapTrack(sessionId) {
     if (map.getLayer(layerId)) map.removeLayer(layerId);
     if (map.getSource(sourceId)) map.removeSource(sourceId);
 
-    // Remove existing markers
-    if (startMarkers[sessionId]) {
-        startMarkers[sessionId].remove();
-        delete startMarkers[sessionId];
-    }
-    if (endMarkers[sessionId]) {
-        endMarkers[sessionId].remove();
-        delete endMarkers[sessionId];
-    }
-
     // Filter out invalid coordinates and create valid coordinate array
     const validPoints = points.filter(point => isValidCoordinate(point.lat, point.lng));
 
     if (validPoints.length === 0) {
+        startMarkers[sessionId]?.remove();
+        endMarkers[sessionId]?.remove();
+        delete startMarkers[sessionId];
+        delete endMarkers[sessionId];
         addDebugMessage(`No valid coordinates found for session ${sessionId}`, 'warning');
         return;
     }
@@ -2072,11 +2080,6 @@ function updateMapTrack(sessionId) {
     // Add the final segment
     if (currentSegment.length > 1) {
         trackSegments.push(currentSegment);
-    }
-
-    if (trackSegments.length === 0) {
-        addDebugMessage(`No valid track segments found for session ${sessionId}`, 'warning');
-        return;
     }
 
     try {
@@ -2175,25 +2178,14 @@ function updateMapTrack(sessionId) {
         polylines[sessionId] = segmentRefs;
         const eventNumber = getEventFlagNumber(sessionId);
 
-        // Add start marker (use first coordinate of first segment)
-        const firstSegment = trackSegments[0];
-        const startCoord = firstSegment[0];
-        if (isValidCoordinate(startCoord[1], startCoord[0])) {
-            startMarkers[sessionId] = createRecordingFlagMarker(false, eventNumber)
-                .setLngLat(startCoord)
-                .setPopup(new maplibregl.Popup().setHTML(`Start - ${sessionId}`))
-                .addTo(map);
-        }
-
-        // Add end marker (use last coordinate of last segment)
-        const lastSegment = trackSegments[trackSegments.length - 1];
-        const endCoord = lastSegment[lastSegment.length - 1];
-        if (isValidCoordinate(endCoord[1], endCoord[0])) {
-            endMarkers[sessionId] = createRecordingFlagMarker(true, eventNumber)
-                .setLngLat(endCoord)
-                .setPopup(new maplibregl.Popup().setHTML(`Current - ${sessionId}`))
-                .addTo(map);
-        }
+        const first = validPoints[0];
+        const last = validPoints[validPoints.length - 1];
+        const startTime = parseTrackingDateTime(first.startDateTime) || first.timestamp;
+        const stats = getRecordingFlagStats(points, startTime, last.timestamp);
+        startMarkers[sessionId] = updateRecordingFlag(map, startMarkers[sessionId], false,
+            [first.lng, first.lat], stats, eventNumber);
+        endMarkers[sessionId] = updateRecordingFlag(map, endMarkers[sessionId], true,
+            [last.lng, last.lat], stats, eventNumber);
 
         addDebugMessage(`Map track updated for session ${sessionId}: ${validPoints.length}/${points.length} valid points in ${trackSegments.length} segment(s)`, 'system');
 
@@ -3692,13 +3684,13 @@ function formatDateTime(value) {
 }
 
 function formatSessionStartTime(raw) {
-    const start = parseStartDateTime(raw);
+    const start = parseTrackingDateTime(raw);
     if (!start) return null;
     return formatDateTime(start);
 }
 
 function resolveSessionDisplayTime(session, parsedSession) {
-    const start = parseStartDateTime(session.startDateTime);
+    const start = parseTrackingDateTime(session.startDateTime);
     const fallbackStart = parsedSession.resetTimestamp || parsedSession.timestamp;
 
     if (start && fallbackStart) {

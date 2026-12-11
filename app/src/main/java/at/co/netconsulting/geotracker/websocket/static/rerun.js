@@ -159,10 +159,9 @@ function renderTrackOnMap(points) {
         paint: { 'line-color': '#FF6F00', 'line-width': 4 }
     });
 
-    window._startMarker = createRecordingFlagMarker(false)
-        .setLngLat([points[0].lon, points[0].lat]).addTo(map);
-    window._endMarker = createRecordingFlagMarker(true)
-        .setLngLat([points[points.length - 1].lon, points[points.length - 1].lat]).addTo(map);
+    const flags = addRecordedSessionFlags(map, points);
+    window._startMarker = flags.start;
+    window._endMarker = flags.finish;
 
     if (runnerMarker) { runnerMarker.remove(); runnerMarker = null; }
     const runnerEl = document.createElement('div');
