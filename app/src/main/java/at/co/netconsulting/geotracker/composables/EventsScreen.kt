@@ -3287,7 +3287,7 @@ fun EventCard(
                     }
 
                     if (hasCadenceData) {
-                        val averageCadence = cadenceDisplay.value(cadenceValues.average().toInt())
+                        val averageCadence = cadenceDisplay.average(cadenceValues)
                         Text(
                             text = "avg $averageCadence ${cadenceDisplay.unit}",
                             fontSize = 12.sp,

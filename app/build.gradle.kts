@@ -17,7 +17,7 @@ android {
         minSdk = 29
         targetSdk = 34
         versionCode = 5
-        versionName = "11.24 (11-12-2026: Rearranging fields in new activity)"
+        versionName = "11.25 (22-12-2026: Cadence displayed wrong in events compared to detailed cadence)"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true

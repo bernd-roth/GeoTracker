@@ -39,7 +39,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import at.co.netconsulting.geotracker.domain.Metric
 import at.co.netconsulting.geotracker.domain.FitnessTrackerDatabase
-import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -174,8 +173,6 @@ fun CadenceDetailScreen(
 
 @Composable
 private fun CadenceSummary(values: List<Int>, display: CadenceDisplay) {
-    val displayValues = values.map(display::value)
-    val average = displayValues.average().roundToInt()
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
@@ -187,9 +184,9 @@ private fun CadenceSummary(values: List<Int>, display: CadenceDisplay) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                CadenceStat("Minimum", displayValues.minOrNull() ?: 0, display.unit)
-                CadenceStat("Average", average, display.unit)
-                CadenceStat("Maximum", displayValues.maxOrNull() ?: 0, display.unit)
+                CadenceStat("Minimum", display.value(values.min()), display.unit)
+                CadenceStat("Average", display.average(values), display.unit)
+                CadenceStat("Maximum", display.value(values.max()), display.unit)
             }
             Spacer(modifier = Modifier.height(12.dp))
             Text(

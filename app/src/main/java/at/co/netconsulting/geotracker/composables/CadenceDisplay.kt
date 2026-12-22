@@ -1,5 +1,7 @@
 package at.co.netconsulting.geotracker.composables
 
+import kotlin.math.roundToInt
+
 internal data class CadenceDisplay(
     val multiplier: Int,
     val unit: String,
@@ -7,6 +9,7 @@ internal data class CadenceDisplay(
 ) {
     fun value(rawCadence: Int): Int = rawCadence * multiplier
     fun value(rawCadence: Float): Float = rawCadence * multiplier
+    fun average(rawCadences: List<Int>): Int = (rawCadences.average() * multiplier).roundToInt()
 }
 
 internal fun cadenceDisplayFor(sportType: String): CadenceDisplay {
