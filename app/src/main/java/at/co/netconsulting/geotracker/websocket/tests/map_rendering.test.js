@@ -38,6 +38,71 @@ function loadLivePageScript() {
     return context;
 }
 
+test('only the moving flag shows the full runner name across history and live updates', () => {
+    const context = loadLivePageScript();
+    context.window = context;
+    context.document.createElement = () => ({
+        style: {},
+        children: [],
+        append(...nodes) { this.children.push(...nodes); },
+        querySelector(selector) { return this.children.find(node => '.' + node.className === selector); },
+        setAttribute(name, value) { this[name] = value; }
+    });
+    context.maplibregl = {
+        Marker: class {
+            constructor({ element }) { this.element = element; }
+            getElement() { return this.element; }
+            setLngLat(coords) { this.coords = [...coords]; return this; }
+            setPopup(popup) { this.popup = popup; return this; }
+            addTo() { return this; }
+        },
+        Popup: class { setDOMContent() { return this; } }
+    };
+    vm.runInContext(`
+        map = { getLayer() {}, getSource() {}, addLayer() {}, addSource() {} };
+        updateCharts = updateSpeedDisplay = updateSessionList = populateCadenceMiniChartFromHistory = () => {};
+    `, context);
+
+    const point = {
+        sessionId: 'runner', latitude: 48, longitude: 16, distance: 0, timestamp: '2026-10-14T08:00:00Z'
+    };
+    context.handleHistoryBatch([{ ...point, firstname: ' Ana ', lastname: ' Müller ', eventName: 'Morning run' }]);
+    context.finalizeBatchProcessing();
+    const [start, finish] = vm.runInContext('[startMarkers.runner, endMarkers.runner]', context);
+    assert.equal(start.getElement().querySelector('.runner-name'), undefined);
+    const label = finish.getElement().querySelector('.runner-name');
+    assert.equal(label.textContent, 'Ana Müller');
+    assert.match(finish.getElement()['aria-label'], /Ana Müller/);
+
+    context.handlePoint({
+        ...point, sessionId: 'runner_reset_123', person: 'Ana', longitude: 16.01, timestamp: '2026-10-14T08:02:00Z'
+    });
+    assert.deepEqual(finish.coords, [16.01, 48]);
+    assert.equal(label.textContent, 'Ana Müller');
+    context.handlePoint({ ...point, firstname: 'Ana', lastname: '<Smith>', timestamp: '2026-10-14T08:03:00Z' });
+    assert.equal(label.textContent, 'Ana <Smith>');
+    assert.equal(finish.getElement().children.filter(node => node.className === 'runner-name').length, 1);
+
+    context.handlePoint({ ...point, sessionId: 'other', person: 'Alex' });
+    const other = vm.runInContext('endMarkers.other', context);
+    assert.equal(other.getElement().querySelector('.runner-name').textContent, 'Alex');
+});
+
+test('zooming to a session leaves room for a wrapped name above the flag', () => {
+    const context = loadLivePageScript();
+    const padding = vm.runInContext(`
+        map = { fitBounds(bounds, options) { this.padding = options.padding; } };
+        trackPoints.runner = [{ lat: 48, lng: 16 }, { lat: 48.01, lng: 16.01 }];
+        const label = { offsetHeight: 38, offsetWidth: 180 };
+        const flag = { offsetHeight: 48, querySelector() { return label; } };
+        endMarkers.runner = { getElement() { return flag; } };
+        zoomToSession('runner');
+        map.padding;
+    `, context);
+    assert.ok(padding.top >= 48 + 38);
+    assert.ok(padding.right >= 180 / 2 + 15);
+});
+
 test('flag timing agrees for device-local points and timezone-aware history', () => {
     const context = loadLivePageScript();
     const isoTime = point => context.getTrackingPointTimestamp(point).toISOString();

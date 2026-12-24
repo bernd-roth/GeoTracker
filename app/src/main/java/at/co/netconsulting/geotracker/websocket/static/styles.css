@@ -78,6 +78,24 @@ html {
     white-space: pre-line;
 }
 
+.runner-name {
+    position: absolute;
+    bottom: calc(100% + 2px);
+    left: 50%;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: min(220px, 60vw);
+    overflow-wrap: anywhere;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    box-shadow: 0 1px 4px var(--shadow-heavy);
+    font: 600 13px/1.3 sans-serif;
+    text-align: center;
+    pointer-events: none;
+}
+
 #gpxUpload {
     position: absolute;
     top: 12px;

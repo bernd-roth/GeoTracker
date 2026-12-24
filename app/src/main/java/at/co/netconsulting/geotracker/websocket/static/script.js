@@ -25,6 +25,7 @@ let trackPoints = {};
 let isProcessingBatch = false;
 let statsVisible = true; // Track the visibility state of stat boxes
 let sessionPersonNames = {};
+const sessionLastNames = new Map();
 let availableSessions = [];
 let sessionPanelVisible = true;
 let hrMiniCharts = {};
@@ -1562,6 +1563,19 @@ function handleInvalidCoordinates(message) {
     showNotification(`GPS signal lost for ${sessionPersonNames[sessionId] || sessionId}: ${reason}`, 'warning');
 }
 
+function rememberSessionPerson(sessionId, sourceSessionId, point) {
+    const trimName = value => typeof value === 'string' ? value.trim() : '';
+    const firstName = trimName(point.firstname) || trimName(point.person);
+    const lastName = trimName(point.lastname);
+    if (firstName) {
+        sessionPersonNames[sessionId] = firstName;
+        sessionPersonNames[sourceSessionId] = firstName;
+    }
+    // Partial GPS updates can omit the surname, including after a session reset.
+    if (lastName) sessionLastNames.set(sessionId, lastName);
+    return firstName;
+}
+
 function handleHistoryBatch(points) {
     if (!points || points.length === 0) return;
 
@@ -1573,12 +1587,7 @@ function handleHistoryBatch(points) {
     points.forEach(point => {
         const sourceSessionId = point.sessionId || "default";
         const sessionId = getBaseSessionId(sourceSessionId);
-        const personName = point.person || "";
-
-        if (personName) {
-            sessionPersonNames[sessionId] = personName;
-            sessionPersonNames[sourceSessionId] = personName;
-        }
+        const personName = rememberSessionPerson(sessionId, sourceSessionId, point);
 
         if (!trackPoints[sessionId]) {
             trackPoints[sessionId] = [];
@@ -1862,12 +1871,7 @@ function handlePoint(data) {
 
     const sourceSessionId = data.sessionId || "default";
     const sessionId = getBaseSessionId(sourceSessionId);
-    const personName = data.person || "";
-
-    if (personName) {
-        sessionPersonNames[sessionId] = personName;
-        sessionPersonNames[sourceSessionId] = personName;
-    }
+    const personName = rememberSessionPerson(sessionId, sourceSessionId, data);
 
     ensureSessionAvailable(sessionId, {
         ...data,
@@ -1989,6 +1993,24 @@ function clearGPSWarnings(sessionId) {
                 }
             }, 2000);
         }
+    }
+}
+
+function updateRunnerLabel(marker, sessionId) {
+    const name = [sessionPersonNames[sessionId], sessionLastNames.get(sessionId)].filter(Boolean).join(' ');
+    if (!name) return;
+
+    const flag = marker.getElement();
+    let label = flag.querySelector('.runner-name');
+    if (!label) {
+        label = document.createElement('span');
+        label.className = 'runner-name';
+        label.dir = 'auto';
+        flag.append(label);
+    }
+    if (label.textContent !== name) {
+        label.textContent = name;
+        flag.setAttribute('aria-label', `${name} - ${flag.title}`);
     }
 }
 
@@ -2186,6 +2208,7 @@ function updateMapTrack(sessionId) {
             [first.lng, first.lat], stats, eventNumber);
         endMarkers[sessionId] = updateRecordingFlag(map, endMarkers[sessionId], true,
             [last.lng, last.lat], stats, eventNumber);
+        updateRunnerLabel(endMarkers[sessionId], sessionId);
 
         addDebugMessage(`Map track updated for session ${sessionId}: ${validPoints.length}/${points.length} valid points in ${trackSegments.length} segment(s)`, 'system');
 
@@ -4111,10 +4134,15 @@ function zoomToSession(sessionId) {
 
             // Validate bounds before applying
             if (isValidCoordinate(bounds[0][1], bounds[0][0]) && isValidCoordinate(bounds[1][1], bounds[1][0])) {
-                map.fitBounds(bounds, {
-                    padding: { top: 20, bottom: 20, left: 20, right: 20 },
-                    maxZoom: 16
-                });
+                // MapLibre fits the GPS coordinates, excluding the flag and its name.
+                const padding = { top: 20, bottom: 20, left: 20, right: 20 };
+                const flag = endMarkers[sessionId]?.getElement();
+                const label = flag?.querySelector('.runner-name');
+                if (label?.offsetWidth) {
+                    padding.top = flag.offsetHeight + label.offsetHeight + 6;
+                    padding.left = padding.right = Math.ceil(label.offsetWidth / 2) + 20;
+                }
+                map.fitBounds(bounds, { padding, maxZoom: 16 });
 
                 addDebugMessage(`Zoomed to session ${sessionId} - ${validCoordinates.length} valid points`, 'system');
             } else {
@@ -4453,6 +4481,7 @@ function removeSessionFromDisplays(sessionId, notifyUser = false) {
         }
         delete cadenceMiniChartData[familySessionId];
         delete sessionPersonNames[familySessionId];
+        sessionLastNames.delete(familySessionId);
     });
 
     updateSessionList();
