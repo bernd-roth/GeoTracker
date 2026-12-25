@@ -21,7 +21,10 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -46,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import at.co.netconsulting.geotracker.data.SportCatalog
 import at.co.netconsulting.geotracker.domain.FitnessTrackerDatabase
 import at.co.netconsulting.geotracker.viewmodel.SimpleEditEventViewModel
 import kotlinx.coroutines.launch
@@ -147,6 +151,7 @@ fun EditEventScreen(
     }
 
     val isSyncing = syncStatus is SimpleEditEventViewModel.SyncStatus.Syncing
+    val canSave = !isLoading && !isSyncing
 
     Scaffold(
         topBar = {
@@ -164,7 +169,7 @@ fun EditEventScreen(
                                 editEventViewModel.saveEvent()
                             }
                         },
-                        enabled = !isLoading && !isSyncing
+                        enabled = canSave
                     ) {
                         Icon(Icons.Default.AddCircle, contentDescription = "Save")
                     }
@@ -238,13 +243,9 @@ fun EditEventScreen(
                             )
 
                             // Structured sport metadata
-                            OutlinedTextField(
+                            SportFamilyDropdown(
                                 value = eventState.sportFamily,
-                                onValueChange = { editEventViewModel.updateEventField("sportFamily", it) },
-                                label = { Text("Sport family") },
-                                supportingText = { Text("For example: Running, Cycling, Hiking") },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true
+                                onValueChange = { editEventViewModel.updateEventField("sportFamily", it) }
                             )
 
                             OutlinedTextField(
@@ -319,7 +320,7 @@ fun EditEventScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(56.dp),
-                        enabled = !isLoading && !isSyncing
+                        enabled = canSave
                     ) {
                         if (isLoading || isSyncing) {
                             CircularProgressIndicator(
@@ -331,6 +332,41 @@ fun EditEventScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SportFamilyDropdown(value: String, onValueChange: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it }
+    ) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = {},
+            readOnly = true,
+            label = { Text("Sport family") },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            modifier = Modifier.fillMaxWidth().menuAnchor(),
+            singleLine = true
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            SportCatalog.families.forEach { family ->
+                DropdownMenuItem(
+                    text = { Text(family.name) },
+                    onClick = {
+                        onValueChange(family.name)
+                        expanded = false
+                    }
+                )
             }
         }
     }

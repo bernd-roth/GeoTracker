@@ -17,7 +17,7 @@ android {
         minSdk = 29
         targetSdk = 34
         versionCode = 5
-        versionName = "11.25 (22-12-2026: Cadence displayed wrong in events compared to detailed cadence)"
+        versionName = "11.26 (25-12-2026: Replace free-text input with a dropdown using the shared sport catalog)"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true

@@ -97,7 +97,7 @@ class SimpleEditEventViewModel(
             "name" -> currentState.copy(eventName = value)
             "date" -> currentState.copy(eventDate = value)
             "sport" -> currentState.copy(artOfSport = value)
-            "sportFamily" -> currentState.copy(sportFamily = value)
+            "sportFamily" -> currentState.withSportFamily(value)
             "discipline" -> currentState.copy(discipline = value)
             "eventFormat" -> currentState.copy(eventFormat = value)
             "comment" -> currentState.copy(comment = value)
