@@ -4,8 +4,10 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.util.Log
+import androidx.room.withTransaction
 import at.co.netconsulting.geotracker.domain.FitnessTrackerDatabase
 import at.co.netconsulting.geotracker.domain.PlannedEvent
+import at.co.netconsulting.geotracker.domain.PlannedEventSync
 import at.co.netconsulting.geotracker.reminder.ReminderManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -22,22 +24,28 @@ import java.util.concurrent.TimeUnit
  * REST API client for PlannedEvents
  * Handles upload/download of planned events via Flask REST API
  */
-class PlannedEventsNetworkManager(private val context: Context) {
+class PlannedEventsNetworkManager(
+    private val context: Context,
+    private val okHttpClient: OkHttpClient = defaultClient
+) {
     private val database = FitnessTrackerDatabase.getInstance(context)
     private val reminderManager = ReminderManager(context)
 
     companion object {
         private const val TAG = "PlannedEventsNetwork"
         private const val TIMEOUT_SECONDS = 30L
+        private val defaultClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .writeTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .build()
+        }
     }
 
-    private val okHttpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .writeTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .build()
-    }
+    private fun PlannedEvent.syncRecord(serverUrl: String, remoteId: Int) = PlannedEventSync(
+        plannedEventId, serverUrl, remoteId, plannedEventName, plannedEventDate, plannedEventCountry, plannedEventCity
+    )
 
     data class NetworkResult(
         val success: Boolean,
@@ -108,7 +116,8 @@ class PlannedEventsNetworkManager(private val context: Context) {
             val currentUserId = context.getSharedPreferences("UserSettings", Context.MODE_PRIVATE)
                 .getInt("current_user_id", 1)
 
-            val plannedEvents = database.plannedEventDao().getAllPlannedEventsForUser(currentUserId)
+            val dao = database.plannedEventDao()
+            val plannedEvents = dao.getAllPlannedEventsForUser(currentUserId)
             Log.d(TAG, "Found ${plannedEvents.size} planned events to upload for user $currentUserId")
 
             if (plannedEvents.isEmpty()) {
@@ -116,9 +125,21 @@ class PlannedEventsNetworkManager(private val context: Context) {
             }
 
             // Build JSON request
+            val synced = dao.getSyncRecords(currentUserId, baseUrl).associateBy { it.plannedEventId }
             val eventsArray = JSONArray()
             plannedEvents.forEach { event ->
                 val eventJson = JSONObject().apply {
+                    val previous = synced[event.plannedEventId]
+                    if (previous?.remoteId != null) {
+                        put("remotePlannedEventId", previous.remoteId)
+                    } else if (previous != null) {
+                        put("originalEvent", JSONObject().apply {
+                            put("plannedEventName", previous.name)
+                            put("plannedEventDate", previous.date)
+                            put("plannedEventCountry", previous.country)
+                            put("plannedEventCity", previous.city)
+                        })
+                    }
                     put("plannedEventName", event.plannedEventName)
                     put("plannedEventDate", event.plannedEventDate)
                     put("plannedEventEndDate", event.plannedEventEndDate)
@@ -154,7 +175,8 @@ class PlannedEventsNetworkManager(private val context: Context) {
 
             val request = Request.Builder()
                 .url("$baseUrl/planned-events/upload")
-                .post(requestBody)
+                // Older servers only accept POST and would silently insert renamed events.
+                .put(requestBody)
                 .build()
 
             Log.d(TAG, "Uploading ${eventsArray.length()} events to $baseUrl/planned-events/upload")
@@ -163,29 +185,44 @@ class PlannedEventsNetworkManager(private val context: Context) {
 
             if (response.isSuccessful) {
                 val json = JSONObject(response.body?.string() ?: "{}")
-                val data = json.optJSONObject("data")
+                val data = json.getJSONObject("data")
+                val ids = data.optJSONArray("planned_event_ids")
+                if (ids == null || ids.length() != plannedEvents.size) {
+                    return@withContext NetworkResult(false, "Server did not confirm event IDs. Check the server version.")
+                }
+                // Use the request snapshot: local edits can change the order while uploading.
+                val records = plannedEvents.mapIndexedNotNull { index, event ->
+                    val id = ids.optInt(index)
+                    if (id > 0) event.syncRecord(baseUrl, id) else null
+                }
+                dao.saveSyncRecords(records)
 
                 val errors = mutableListOf<String>()
-                data?.optJSONArray("errors")?.let { errorsArray ->
+                data.optJSONArray("errors")?.let { errorsArray ->
                     for (i in 0 until errorsArray.length()) {
                         errors.add(errorsArray.getString(i))
                     }
                 }
 
+                val errorCount = maxOf(data.optInt("error_count"), plannedEvents.size - records.size)
                 val result = NetworkResult(
-                    success = true,
-                    message = "Events uploaded successfully",
-                    uploadedCount = data?.optInt("uploaded_count", 0) ?: 0,
-                    duplicateCount = data?.optInt("duplicate_count", 0) ?: 0,
-                    errorCount = data?.optInt("error_count", 0) ?: 0,
+                    success = errorCount == 0,
+                    message = if (errorCount == 0) "Events uploaded successfully"
+                              else errors.firstOrNull() ?: "$errorCount events could not be uploaded",
+                    uploadedCount = data.optInt("uploaded_count"),
+                    duplicateCount = data.optInt("duplicate_count"),
+                    errorCount = errorCount,
                     errors = errors
                 )
 
-                Log.d(TAG, "Upload successful: ${result.uploadedCount} uploaded, ${result.duplicateCount} duplicates, ${result.errorCount} errors")
+                Log.d(TAG, "Upload finished: ${result.uploadedCount} uploaded, ${result.duplicateCount} duplicates, ${result.errorCount} errors")
                 return@withContext result
             } else {
                 val errorBody = response.body?.string() ?: "Unknown error"
                 Log.e(TAG, "Upload failed: ${response.code} - $errorBody")
+                if (response.code == 405) {
+                    return@withContext NetworkResult(false, "Update the GeoTracker server to sync planned event edits.")
+                }
                 val errorJson = try { JSONObject(errorBody) } catch (e: Exception) { JSONObject() }
                 val errorMessage = errorJson.optString("error", "Upload failed: ${response.code}")
                 return@withContext NetworkResult(false, errorMessage)
@@ -219,12 +256,15 @@ class PlannedEventsNetworkManager(private val context: Context) {
                 return@withContext NetworkResult(true, "User information not configured")
             }
 
+            // Unsynced edits may already have changed the local name, date or location.
+            val previous = database.plannedEventDao().getSyncRecords(plannedEvent.userId, baseUrl)
+                .firstOrNull { it.plannedEventId == plannedEvent.plannedEventId }
             val urlBuilder = "$baseUrl/planned-events/delete".toHttpUrl().newBuilder()
                 .addQueryParameter("firstname", firstname)
-                .addQueryParameter("planned_event_name", plannedEvent.plannedEventName)
-                .addQueryParameter("planned_event_date", plannedEvent.plannedEventDate)
-                .addQueryParameter("planned_event_country", plannedEvent.plannedEventCountry)
-                .addQueryParameter("planned_event_city", plannedEvent.plannedEventCity)
+                .addQueryParameter("planned_event_name", previous?.name ?: plannedEvent.plannedEventName)
+                .addQueryParameter("planned_event_date", previous?.date ?: plannedEvent.plannedEventDate)
+                .addQueryParameter("planned_event_country", previous?.country ?: plannedEvent.plannedEventCountry)
+                .addQueryParameter("planned_event_city", previous?.city ?: plannedEvent.plannedEventCity)
 
             if (lastname.isNotBlank()) urlBuilder.addQueryParameter("lastname", lastname)
             if (birthdate.isNotBlank()) urlBuilder.addQueryParameter("birthdate", birthdate)
@@ -312,10 +352,17 @@ class PlannedEventsNetworkManager(private val context: Context) {
 
                 Log.d(TAG, "Processing ${eventsArray?.length() ?: 0} downloaded events")
 
+                val dao = database.plannedEventDao()
+                val knownIds = dao.getSyncRecords(currentUserId, baseUrl).mapNotNull { it.remoteId }.toMutableSet()
                 eventsArray?.let { events ->
                     for (i in 0 until events.length()) {
                         try {
                             val eventJson = events.getJSONObject(i)
+                            val remoteId = eventJson.optInt("planned_event_id")
+                            if (remoteId in knownIds) {
+                                duplicateCount++
+                                continue
+                            }
 
                             val eventName = eventJson.optString("planned_event_name", "")
                             val eventDate = eventJson.optString("planned_event_date", "")
@@ -324,7 +371,7 @@ class PlannedEventsNetworkManager(private val context: Context) {
                             val eventCity = eventJson.optString("planned_event_city", "")
 
                             // Check for duplicates locally
-                            val existingEvents = database.plannedEventDao().searchPlannedEvents(
+                            val existingEvents = dao.searchPlannedEvents(
                                 currentUserId,
                                 eventName
                             ).filter { existing ->
@@ -365,7 +412,15 @@ class PlannedEventsNetworkManager(private val context: Context) {
                             )
 
                             // Save to local database
-                            val eventId = database.plannedEventDao().insertPlannedEvent(plannedEvent).toInt()
+                            val eventId = database.withTransaction {
+                                val id = dao.insertPlannedEvent(plannedEvent).toInt()
+                                if (remoteId > 0) {
+                                    val saved = plannedEvent.copy(plannedEventId = id)
+                                    dao.saveSyncRecords(listOf(saved.syncRecord(baseUrl, remoteId)))
+                                }
+                                id
+                            }
+                            if (remoteId > 0) knownIds.add(remoteId)
                             Log.d(TAG, "Saved downloaded event: $eventName with ID: $eventId")
 
                             // Set up reminder if active

@@ -468,6 +468,10 @@ Manage your event calendar:
 5. Configure recurrence if needed
 6. Save event
 
+**Editing an uploaded event**
+
+Open the event in Calendar or Competitions, save your changes, then choose Upload in the sync dialog. GeoTracker updates the same event even if you change its name, date, country, or city. Only the creator can update the public event. If the app asks for a server update, upgrade the GeoTracker Flask API before trying again.
+
 ### Waypoint Management
 
 Create custom markers during activities:

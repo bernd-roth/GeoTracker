@@ -17,7 +17,7 @@ android {
         minSdk = 29
         targetSdk = 34
         versionCode = 5
-        versionName = "11.26 (25-12-2026: Replace free-text input with a dropdown using the shared sport catalog)"
+        versionName = "11.27 (29-12-2026: Editing and replacing planned events leads to doubled entries, fixed)"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true

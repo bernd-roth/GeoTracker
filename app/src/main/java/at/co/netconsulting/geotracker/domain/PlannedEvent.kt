@@ -39,3 +39,23 @@ data class PlannedEvent(
     val recurringDaysOfWeek: String = "", // For weekly: "1,3,5" (Mon, Wed, Fri)
     @ColumnInfo(defaultValue = "1") val annualRepeatYears: Int = 1
 )
+
+// Keep the last server identity separate so saving an open editor can't undo a sync.
+@Entity(
+    tableName = "planned_event_sync",
+    foreignKeys = [ForeignKey(
+        entity = PlannedEvent::class,
+        parentColumns = ["plannedEventId"],
+        childColumns = ["plannedEventId"],
+        onDelete = ForeignKey.CASCADE
+    )]
+)
+data class PlannedEventSync(
+    @PrimaryKey val plannedEventId: Int,
+    val serverUrl: String?,
+    val remoteId: Int?,
+    val name: String,
+    val date: String,
+    val country: String,
+    val city: String
+)

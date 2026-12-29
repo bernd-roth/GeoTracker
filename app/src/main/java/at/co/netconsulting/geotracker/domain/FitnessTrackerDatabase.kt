@@ -21,6 +21,7 @@ import android.util.Log
         CurrentRecording::class,
         LapTime::class,
         PlannedEvent::class,
+        PlannedEventSync::class,
         Clothing::class,
         WheelSprocket::class,
         Network::class,
@@ -29,7 +30,7 @@ import android.util.Log
         DisciplineTransition::class,
         WaypointPhoto::class
     ],
-    version = 32,
+    version = 33,
     exportSchema = false
 )
 abstract class FitnessTrackerDatabase : RoomDatabase() {
@@ -891,6 +892,26 @@ abstract class FitnessTrackerDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_32_33 = object : Migration(32, 33) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("""
+                    CREATE TABLE planned_event_sync (
+                        plannedEventId INTEGER NOT NULL PRIMARY KEY,
+                        serverUrl TEXT, remoteId INTEGER,
+                        name TEXT NOT NULL, date TEXT NOT NULL, country TEXT NOT NULL, city TEXT NOT NULL,
+                        FOREIGN KEY(plannedEventId) REFERENCES planned_events(plannedEventId) ON DELETE CASCADE
+                    )
+                """)
+                // Older versions never stored server IDs. Keep the original lookup fields
+                // even if the user edits the event several times before the first upload.
+                database.execSQL("""
+                    INSERT INTO planned_event_sync (plannedEventId, name, date, country, city)
+                    SELECT plannedEventId, plannedEventName, plannedEventDate, plannedEventCountry, plannedEventCity
+                    FROM planned_events
+                """)
+            }
+        }
+
         // Unknown upgrade/downgrade paths must fail without deleting saved recordings.
         internal fun buildDatabase(context: Context, databaseName: String = "fitness_tracker.db"): FitnessTrackerDatabase =
                     Room.databaseBuilder(
@@ -928,7 +949,8 @@ abstract class FitnessTrackerDatabase : RoomDatabase() {
                             MIGRATION_28_29,
                             MIGRATION_29_30,
                             MIGRATION_30_31,
-                            MIGRATION_31_32
+                            MIGRATION_31_32,
+                            MIGRATION_32_33
                         )
                         .addCallback(object : RoomDatabase.Callback() {
                             override fun onCreate(db: SupportSQLiteDatabase) {

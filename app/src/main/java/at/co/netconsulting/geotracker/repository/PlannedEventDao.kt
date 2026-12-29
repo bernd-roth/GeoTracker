@@ -15,6 +15,15 @@ interface PlannedEventDao {
     @Delete
     suspend fun deletePlannedEvent(plannedEvent: PlannedEvent)
 
+    @Query("""
+        SELECT s.* FROM planned_event_sync s JOIN planned_events e USING (plannedEventId)
+        WHERE e.userId = :userId AND (s.serverUrl = :serverUrl OR s.serverUrl IS NULL)
+    """)
+    suspend fun getSyncRecords(userId: Int, serverUrl: String): List<PlannedEventSync>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveSyncRecords(records: List<PlannedEventSync>)
+
     @Query("SELECT * FROM planned_events WHERE plannedEventId = :plannedEventId")
     suspend fun getPlannedEventById(plannedEventId: Int): PlannedEvent?
 

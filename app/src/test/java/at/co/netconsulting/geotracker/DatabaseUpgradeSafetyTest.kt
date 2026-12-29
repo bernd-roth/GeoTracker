@@ -70,7 +70,7 @@ class DatabaseUpgradeSafetyTest {
             // Older servers omit coordinates; uploading must retain locally extracted GPS.
             database.eventMediaDao().updateMediaUploadStatus(media.mediaId, true, "/thumb", "/full")
             assertEquals(48.2, database.eventMediaDao().getMediaById(media.mediaId)!!.latitude!!, 0.0)
-            assertEquals(32, database.openHelper.writableDatabase.version)
+            assertEquals(33, database.openHelper.writableDatabase.version)
             val plannedEvents = database.plannedEventDao()
             val savedRace = plannedEvents.getPlannedEventById(1)!!
             assertEquals(1, savedRace.annualRepeatYears)
@@ -79,12 +79,19 @@ class DatabaseUpgradeSafetyTest {
             val series = savedRace.copy(annualRepeatYears = 3)
             plannedEvents.updatePlannedEvent(series)
             assertEquals(series, plannedEvents.getPlannedEventsForYear(1, "2028-01-01", "2028-12-31").first().single())
+            plannedEvents.updatePlannedEvent(series.copy(plannedEventName = "Renamed", plannedEventCity = "Graz"))
+            val original = plannedEvents.getSyncRecords(1, "https://example.org/api").single()
+            assertNull(original.remoteId)
+            assertEquals("Saved race", original.name)
+            assertEquals("2026-12-30", original.date)
+            assertEquals("Austria", original.country)
+            assertEquals("Vienna", original.city)
         } finally { database.close(); context.deleteDatabase(name) }
     }
 
     @Test fun `missing upgrade and downgrade paths fail without deleting saved rows`() {
         val context = RuntimeEnvironment.getApplication()
-        for (version in listOf(2, 33)) {
+        for (version in listOf(2, 34)) {
             val name = "unsupported-$version.db"
             createSavedDatabase(name, version)
             val database = FitnessTrackerDatabase.buildDatabase(context, name)

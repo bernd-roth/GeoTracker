@@ -306,135 +306,119 @@ def create_planned_event():
     )
 
 
-@planned_events_bp.route('/planned-events/upload', methods=['POST'])
+def _public_event_key(data):
+    """The unique public event index, also used to link pre-ID Android records."""
+    return dict(
+        planned_event_name=data['plannedEventName'],
+        planned_event_date=date_parser.parse(data['plannedEventDate']).date(),
+        planned_event_country=data.get('plannedEventCountry', ''),
+        planned_event_city=data.get('plannedEventCity', ''),
+    )
+
+
+def _upload_planned_event(data, user_id):
+    key = _public_event_key(data)
+    public = PlannedEvent.query.filter_by(is_public=True)
+    matching = public.filter_by(**key).one_or_none()
+    event = None
+    if 'remotePlannedEventId' in data:
+        remote_id = data['remotePlannedEventId']
+        if type(remote_id) is not int or remote_id <= 0:
+            raise ValidationError("Invalid planned event ID")
+        event = public.filter_by(planned_event_id=remote_id).one_or_none()
+        if event is None:
+            raise NotFoundError("The uploaded event no longer exists")
+    elif 'originalEvent' in data:
+        # The first edit after upgrading may have changed every field in the index.
+        original = _public_event_key(data['originalEvent'])
+        event = public.filter_by(**original).one_or_none() if original != key else matching
+
+    event = event or matching
+    if event and event.created_by_user_id != user_id:
+        if event is matching:
+            return event, False  # Downloaded public event, not ours to update.
+        raise ConflictError("Only the creator can change this event")
+    if matching and matching is not event:
+        raise ConflictError("Another public event already has these details")
+
+    creating = event is None
+    if creating:
+        event = PlannedEvent(user_id=user_id, created_by_user_id=user_id, is_public=True)
+
+    # Only apply fields sent by this client. Older clients omit e.g. annualRepeatYears.
+    values = dict(key)
+    for field, column in (
+        ('plannedEventType', 'planned_event_type'),
+        ('plannedLatitude', 'planned_latitude'),
+        ('plannedLongitude', 'planned_longitude'),
+        ('isEnteredAndFinished', 'is_entered_and_finished'),
+        ('website', 'website'),
+        ('comment', 'comment'),
+        ('isReminderActive', 'is_reminder_active'),
+        ('isRecurring', 'is_recurring'),
+        ('recurringInterval', 'recurring_interval'),
+        ('recurringDaysOfWeek', 'recurring_days_of_week'),
+    ):
+        if field in data:
+            values[column] = data[field]
+    if 'recurringType' in data:
+        values['recurring_type'] = data['recurringType'] or None
+    for field, column in (
+        ('plannedEventEndDate', 'planned_event_end_date'),
+        ('recurringEndDate', 'recurring_end_date'),
+        ('reminderDateTime', 'reminder_date_time'),
+    ):
+        if field in data:
+            parsed = date_parser.parse(data[field]) if data[field] else None
+            values[column] = parsed.date() if parsed and field != 'reminderDateTime' else parsed
+
+    values['annual_repeat_years'] = validate_annual_repeat_years(
+        data.get('annualRepeatYears', 1 if creating else event.annual_repeat_years),
+        key['planned_event_date'],
+        values.get('planned_event_end_date', event.planned_event_end_date)
+    )
+    for column, value in values.items():
+        setattr(event, column, value)
+
+    if creating:
+        db.session.add(event)
+    return event, creating or db.session.is_modified(event)
+
+
+@planned_events_bp.route('/planned-events/upload', methods=['POST', 'PUT'])
 def upload_planned_events():
-    """Bulk upload planned events.
-
-    Request body:
-        events: List of event objects
-        firstname: User's first name (required)
-        lastname: User's last name (optional)
-        birthdate: User's birthdate (optional)
-    """
+    """Upload a batch, returning server IDs in request order, with null for failed rows."""
     data = request.get_json()
-
     if not data:
         raise ValidationError("Request body is required")
 
     events_data = data.get('events', [])
     firstname = data.get('firstname')
-    lastname = data.get('lastname')
-    birthdate = data.get('birthdate')
-
     if not firstname:
         return error_response("firstname is required", 400)
-
     if not events_data:
         return error_response("No events provided", 400)
 
-    # Get or create user
-    user = get_or_create_user(firstname, lastname, birthdate)
-    user_id = user.user_id
-
+    user = get_or_create_user(firstname, data.get('lastname'), data.get('birthdate'))
     uploaded_count = 0
     duplicate_count = 0
-    error_count = 0
+    event_ids = []
     errors = []
 
     for event_data in events_data:
         try:
-            # Parse event date
-            planned_event_date = None
-            if event_data.get('plannedEventDate'):
-                try:
-                    planned_event_date = date_parser.parse(event_data['plannedEventDate']).date()
-                except Exception:
-                    planned_event_date = None
-
-            planned_event_end_date = None
-            if event_data.get('plannedEventEndDate'):
-                try:
-                    planned_event_end_date = date_parser.parse(event_data['plannedEventEndDate']).date()
-                except Exception:
-                    planned_event_end_date = None
-
-            annual_repeat_years = validate_annual_repeat_years(
-                event_data.get('annualRepeatYears', 1), planned_event_date, planned_event_end_date
-            )
-
-            # Check for duplicates
-            existing_event = PlannedEvent.query.filter(
-                PlannedEvent.planned_event_name == event_data.get('plannedEventName', ''),
-                PlannedEvent.planned_event_date == planned_event_date,
-                PlannedEvent.planned_event_country == event_data.get('plannedEventCountry', ''),
-                PlannedEvent.planned_event_city == event_data.get('plannedEventCity', ''),
-                PlannedEvent.is_public == True
-            ).first()
-
-            if existing_event:
-                if (
-                    existing_event.created_by_user_id == user_id
-                    and 'annualRepeatYears' in event_data
-                    and (existing_event.annual_repeat_years > 1 or annual_repeat_years > 1)
-                    and (
-                        existing_event.annual_repeat_years != annual_repeat_years
-                        or existing_event.planned_event_end_date != planned_event_end_date
-                    )
-                ):
-                    existing_event.annual_repeat_years = annual_repeat_years
-                    existing_event.planned_event_end_date = planned_event_end_date
-                    uploaded_count += 1
-                else:
-                    duplicate_count += 1
-                continue
-
-            # Parse dates
-            reminder_date_time = None
-            if event_data.get('reminderDateTime'):
-                try:
-                    reminder_date_time = date_parser.parse(event_data['reminderDateTime'])
-                except Exception:
-                    reminder_date_time = None
-
-            recurring_end_date = None
-            if event_data.get('recurringEndDate'):
-                try:
-                    recurring_end_date = date_parser.parse(event_data['recurringEndDate']).date()
-                except Exception:
-                    recurring_end_date = None
-
-            # Create event
-            event = PlannedEvent(
-                user_id=user_id,
-                planned_event_name=event_data.get('plannedEventName', ''),
-                planned_event_date=planned_event_date,
-                planned_event_end_date=planned_event_end_date,
-                annual_repeat_years=annual_repeat_years,
-                planned_event_type=event_data.get('plannedEventType', ''),
-                planned_event_country=event_data.get('plannedEventCountry', ''),
-                planned_event_city=event_data.get('plannedEventCity', ''),
-                planned_latitude=event_data.get('plannedLatitude'),
-                planned_longitude=event_data.get('plannedLongitude'),
-                is_entered_and_finished=event_data.get('isEnteredAndFinished', False),
-                website=event_data.get('website', ''),
-                comment=event_data.get('comment', ''),
-                reminder_date_time=reminder_date_time,
-                is_reminder_active=event_data.get('isReminderActive', False),
-                is_recurring=event_data.get('isRecurring', False),
-                recurring_type=event_data.get('recurringType', ''),
-                recurring_interval=event_data.get('recurringInterval', 1),
-                recurring_end_date=recurring_end_date,
-                recurring_days_of_week=event_data.get('recurringDaysOfWeek', ''),
-                created_by_user_id=user_id,
-                is_public=True
-            )
-
-            db.session.add(event)
-            uploaded_count += 1
-
+            # Isolate a rejected edit (including a unique index violation) from the batch.
+            with db.session.begin_nested():
+                event, changed = _upload_planned_event(event_data, user.user_id)
+            event_ids.append(event.planned_event_id)
+            if changed:
+                uploaded_count += 1
+            else:
+                duplicate_count += 1
         except Exception as e:
-            error_count += 1
-            errors.append(f"Event '{event_data.get('plannedEventName', 'Unknown')}': {str(e)}")
+            event_ids.append(None)
+            name = event_data.get('plannedEventName', 'Unknown') if isinstance(event_data, dict) else 'Unknown'
+            errors.append(f"Event '{name}': {e}")
             current_app.logger.error(f"Error uploading event: {e}")
 
     try:
@@ -444,14 +428,14 @@ def upload_planned_events():
         current_app.logger.error(f"Error committing planned events: {e}")
         return error_response(f"Failed to save events: {str(e)}", 500)
 
-    current_app.logger.info(f"Planned events upload: {uploaded_count} uploaded, {duplicate_count} duplicates, {error_count} errors")
-
+    current_app.logger.info(f"Planned events upload: {uploaded_count} uploaded, {duplicate_count} duplicates, {len(errors)} errors")
     return success_response(data={
         'uploaded_count': uploaded_count,
         'duplicate_count': duplicate_count,
-        'error_count': error_count,
+        'planned_event_ids': event_ids,
+        'error_count': len(errors),
         'errors': errors
-    }, message="Events uploaded successfully")
+    }, message="Events uploaded successfully" if not errors else "Some events could not be uploaded")
 
 
 @planned_events_bp.route('/planned-events/<int:event_id>', methods=['PUT'])
