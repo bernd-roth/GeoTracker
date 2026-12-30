@@ -40,7 +40,9 @@ def ensure_database_schema(app):
             ALTER TABLE IF EXISTS session_media
             ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION,
             ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION,
-            ADD COLUMN IF NOT EXISTS location_checked BOOLEAN NOT NULL DEFAULT FALSE
+            ADD COLUMN IF NOT EXISTS location_checked BOOLEAN NOT NULL DEFAULT FALSE,
+            ADD COLUMN IF NOT EXISTS video_time_checked BOOLEAN NOT NULL DEFAULT FALSE,
+            ADD COLUMN IF NOT EXISTS video_recorded_at TIMESTAMPTZ
         """))
         db.session.commit()
         app.logger.info("Database schema verified")

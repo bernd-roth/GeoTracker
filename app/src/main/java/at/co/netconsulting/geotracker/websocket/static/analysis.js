@@ -1028,6 +1028,16 @@ function validCoordinates(latitude, longitude) {
         Number.isFinite(longitude) && Math.abs(longitude) <= 180;
 }
 
+function mediaDescription(item) {
+    let location = '';
+    if (item.location_source === 'track') {
+        location = 'Location estimated from recording time and route';
+    } else if (item.media_type === 'video' && !validCoordinates(item.latitude, item.longitude)) {
+        location = 'No GPS location or matching route time available';
+    }
+    return [item.caption, location].filter(Boolean).join(' — ');
+}
+
 function addMediaMarker(item, index) {
     if (!validCoordinates(item.latitude, item.longitude)) return;
 
@@ -1036,7 +1046,7 @@ function addMediaMarker(item, index) {
     button.type = 'button';
     button.className = 'route-media-marker';
     button.textContent = isVideo ? '▶' : '▣';
-    button.title = `Open ${isVideo ? 'video' : 'photo'} ${index + 1}${item.caption ? ' — ' + item.caption : ''}`;
+    button.title = [`Open ${isVideo ? 'video' : 'photo'} ${index + 1}`, mediaDescription(item)].filter(Boolean).join(' — ');
     button.setAttribute('aria-label', button.title);
     button.addEventListener('click', event => {
         event.stopPropagation();
@@ -1064,7 +1074,7 @@ function renderMedia(mediaList) {
         const isVideo  = m.media_type === 'video';
         const thumbSrc = `${API_BASE}/media/${m.media_uuid}/thumbnail`;
         const badge    = isVideo ? '<div class="video-badge">&#9654;</div>' : '';
-        const title    = escapeHtml(m.caption || '');
+        const title    = escapeHtml(mediaDescription(m));
         // onerror: hide broken img and show the video badge at full opacity as fallback
         const onerror  = isVideo
             ? `this.style.display='none';this.nextElementSibling.style.background='rgba(0,0,0,0.6)'`
@@ -1109,6 +1119,18 @@ function closeLightbox() {
     document.removeEventListener('keydown', lightboxKeyHandler);
 }
 
+function showMediaOnMap() {
+    const item = lightboxItems[lightboxIndex];
+    if (!item || !validCoordinates(item.latitude, item.longitude)) return;
+    closeLightbox();
+
+    // Keep the marker visible on narrow screens and with resized side panels.
+    const centerSpace = map.getContainer().clientWidth / 2 - 30;
+    if (document.getElementById('summaryPanel').offsetWidth > centerSpace) closeSummary();
+    if (browserVisible && document.getElementById('sessionBrowser').offsetWidth > centerSpace) toggleBrowser();
+    map.jumpTo({ center: [item.longitude, item.latitude], zoom: Math.max(map.getZoom(), 16) });
+}
+
 function lightboxBackdropClick(e) {
     if (e.target === document.getElementById('lightbox')) closeLightbox();
 }
@@ -1143,7 +1165,9 @@ function renderLightboxItem() {
         content.innerHTML = `<img src="${src}" alt="${escapeHtml(m.caption || '')}" />`;
     }
 
-    document.getElementById('lbCaption').textContent = m.caption || '';
+    document.getElementById('lbCaption').textContent = mediaDescription(m);
+    const showOnMap = document.getElementById('lbShowOnMap');
+    if (showOnMap) showOnMap.hidden = !validCoordinates(m.latitude, m.longitude);
 
     const count   = lightboxItems.length;
     const counter = document.getElementById('lbCounter');

@@ -1,11 +1,14 @@
 import os
 import uuid
 import subprocess
+from bisect import bisect_left
+from datetime import timedelta
 from flask import Blueprint, request, jsonify, send_file, current_app
 from werkzeug.utils import secure_filename
 from ..extensions import db
-from ..utils.media_location import extract_media_location, valid_coordinates
-from ..models import SessionMedia, TrackingSession
+from ..utils.media_location import extract_media_location, extract_video_metadata, valid_coordinates
+from ..models import GPSTrackingPoint, SessionMedia, TrackingSession
+from .analysis import _all_session_ids, _base_id
 
 media_bp = Blueprint('media', __name__)
 
@@ -17,6 +20,7 @@ MAX_CONTENT_LENGTH = 500 * 1024 * 1024  # 500MB max file size
 
 THUMBNAIL_MAX_SIZE = (400, 400)
 THUMBNAIL_QUALITY = 80
+VIDEO_POINT_WINDOW = timedelta(seconds=30)
 
 
 def get_media_paths():
@@ -197,10 +201,6 @@ def upload_media(session_id):
         caption = request.form.get('caption', '')
         sort_order = request.form.get('sort_order', 0, type=int)
 
-        location = extract_media_location(original_path, media_type)
-        if location is None:
-            location = valid_coordinates(request.form.get('latitude'), request.form.get('longitude'))
-
         # Create database record
         media = SessionMedia(
             session_id=session_id,
@@ -211,20 +211,17 @@ def upload_media(session_id):
             file_size_bytes=file_size,
             thumbnail_generated=thumbnail_generated,
             caption=caption,
-            sort_order=sort_order,
-            location_checked=True,
-            latitude=location[0] if location else None,
-            longitude=location[1] if location else None
+            sort_order=sort_order
         )
+        read_media_location(media, original_path)
+        if media.latitude is None:
+            location = valid_coordinates(request.form.get('latitude'), request.form.get('longitude'))
+            if location is not None:
+                media.latitude, media.longitude = location
+                media.video_recorded_at = None
 
         db.session.add(media)
         db.session.commit()
-
-        return jsonify({
-            'success': True,
-            'message': 'Media uploaded successfully',
-            'data': media.to_dict()
-        }), 201
 
     except Exception as e:
         # Cleanup files on error
@@ -237,23 +234,93 @@ def upload_media(session_id):
         current_app.logger.error(f'Error uploading media: {e}')
         return jsonify({'success': False, 'error': str(e)}), 500
 
+    return jsonify({
+        'success': True,
+        'message': 'Media uploaded successfully',
+        'data': media_with_locations([media])[0]
+    }), 201
+
+
+def read_media_location(item, path):
+    try:
+        if item.media_type == 'video':
+            location, item.video_recorded_at = extract_video_metadata(path)
+            item.video_time_checked = True
+        else:
+            location = extract_media_location(path, item.media_type, retry_read_errors=True)
+    except (OSError, ImportError, subprocess.TimeoutExpired):
+        # A temporarily unavailable file or metadata reader can be retried on the next visit.
+        return
+    if location is not None:
+        item.latitude, item.longitude = location
+    item.location_checked = True
+
 
 def recover_media_locations(media_list):
     for item in media_list:
-        if item.location_checked or valid_coordinates(item.latitude, item.longitude) is not None:
+        if valid_coordinates(item.latitude, item.longitude) is not None:
+            continue
+        if item.location_checked and (item.media_type != 'video' or item.video_time_checked):
             continue
         try:
             original, _ = get_file_paths(item.media_uuid, item.file_extension)
             if not os.path.isfile(original):
                 continue
-            location = extract_media_location(original, item.media_type, retry_read_errors=True)
-        except (OSError, ImportError, subprocess.TimeoutExpired):
+            read_media_location(item, original)
+        except OSError:
             continue
-        if location is not None:
-            item.latitude, item.longitude = location
-        item.location_checked = True
     if db.session.dirty:
         db.session.commit()
+
+
+def nearest_fix_index(times, recorded_at):
+    """Accept an exact timestamp or two nearby fixes bracketing the recording."""
+    index = bisect_left(times, recorded_at)
+    if index == len(times):
+        return None
+    if times[index] == recorded_at:
+        return index
+    if index == 0:
+        return None
+    before, after = recorded_at - times[index - 1], times[index] - recorded_at
+    if max(before, after) > VIDEO_POINT_WINDOW:
+        return None
+    return index - 1 if before <= after else index
+
+
+def media_with_locations(media_list):
+    """Estimate untagged video positions from this session's route without overwriting stored GPS."""
+    data = [item.to_dict() for item in media_list]
+    pending = [
+        (item.video_recorded_at, row) for item, row in zip(media_list, data)
+        if item.media_type == 'video' and item.video_recorded_at is not None
+        and valid_coordinates(item.latitude, item.longitude) is None
+    ]
+    if not pending:
+        return data
+
+    # Match the full-resolution route including resets, even if a later sync replaced the track.
+    base = _base_id(media_list[0].session_id)
+    session_ids = [sid for sid in _all_session_ids(base) if _base_id(sid) == base]
+    windows = [GPSTrackingPoint.received_at.between(t - VIDEO_POINT_WINDOW, t + VIDEO_POINT_WINDOW)
+               for t, _ in pending]
+    fixes = (
+        db.session.query(GPSTrackingPoint.received_at, GPSTrackingPoint.latitude, GPSTrackingPoint.longitude)
+        .filter(GPSTrackingPoint.session_id.in_(session_ids),
+                GPSTrackingPoint.latitude.between(-90, 90),
+                GPSTrackingPoint.longitude.between(-180, 180),
+                db.or_(*windows))
+        .order_by(GPSTrackingPoint.received_at, GPSTrackingPoint.id)
+        .all()
+    )
+    times = [fix.received_at for fix in fixes]
+    for recorded_at, row in pending:
+        index = nearest_fix_index(times, recorded_at)
+        if index is None:
+            continue
+        fix = fixes[index]
+        row.update(latitude=float(fix.latitude), longitude=float(fix.longitude), location_source='track')
+    return data
 
 
 @media_bp.route('/sessions/<session_id>/media', methods=['GET'])
@@ -272,7 +339,7 @@ def list_session_media(session_id):
         'data': {
             'session_id': session_id,
             'media_count': len(media_list),
-            'media': [m.to_dict() for m in media_list]
+            'media': media_with_locations(media_list)
         }
     })
 
@@ -404,7 +471,7 @@ def update_media(media_uuid):
         return jsonify({
             'success': True,
             'message': 'Media updated successfully',
-            'data': media.to_dict()
+            'data': media_with_locations([media])[0]
         })
     except Exception as e:
         db.session.rollback()

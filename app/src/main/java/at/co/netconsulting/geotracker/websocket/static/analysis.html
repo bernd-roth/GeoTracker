@@ -181,7 +181,7 @@
         }
         #lbContent img, #lbContent video {
             max-width: 90vw;
-            max-height: 80vh;
+            max-height: min(80vh, calc(100vh - 112px));
             object-fit: contain;
             border-radius: 4px;
             display: block;
@@ -194,6 +194,17 @@
             text-align: center;
             max-width: 80vw;
         }
+        #lbShowOnMap {
+            margin-top: 8px;
+            padding: 7px 14px;
+            border: 1px solid rgba(255,255,255,0.5);
+            border-radius: 6px;
+            background: #673ab7;
+            color: white;
+            font: 14px Arial, sans-serif;
+            cursor: pointer;
+        }
+        #lbShowOnMap:hover { background: #7950c4; }
         .lb-nav {
             position: fixed;
             top: 50%;
@@ -413,6 +424,7 @@
     <div id="lbContent"></div>
     <button id="lbNext" class="lb-nav" onclick="event.stopPropagation(); lightboxNav(1)">&#8250;</button>
     <div id="lbCaption"></div>
+    <button type="button" id="lbShowOnMap" onclick="showMediaOnMap()" hidden>Show on map</button>
     <div id="lbCounter"></div>
 </div>
 

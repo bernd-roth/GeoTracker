@@ -18,6 +18,9 @@ class SessionMedia(db.Model):
     latitude = db.Column(db.Float, nullable=True)
     longitude = db.Column(db.Float, nullable=True)
     location_checked = db.Column(db.Boolean, nullable=False, server_default=db.false())
+    # Older uploads may have been checked for GPS without checking the recording time.
+    video_time_checked = db.Column(db.Boolean, nullable=False, server_default=db.false())
+    video_recorded_at = db.Column(db.DateTime(timezone=True), nullable=True)
     caption = db.Column(db.Text, nullable=True)
     sort_order = db.Column(db.Integer, default=0)
     created_at = db.Column(db.DateTime(timezone=True), default=datetime.utcnow)

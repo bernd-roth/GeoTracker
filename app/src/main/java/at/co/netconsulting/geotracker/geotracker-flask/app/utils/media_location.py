@@ -3,6 +3,9 @@ import json
 import math
 import re
 import subprocess
+from datetime import timezone
+
+from dateutil.parser import isoparse
 
 
 def valid_coordinates(latitude, longitude):
@@ -18,10 +21,47 @@ def valid_coordinates(latitude, longitude):
 
 def parse_video_location(value):
     match = re.fullmatch(
-        r'([+-]\d{2}(?:\.\d+)?)([+-]\d{3}(?:\.\d+)?)(?:[+-]\d+(?:\.\d+)?)?/?',
+        r'([+-]\d{1,2}(?:\.\d+)?)([+-]\d{1,3}(?:\.\d+)?)(?:[+-]\d+(?:\.\d+)?)?/?',
         str(value).strip(),
     )
     return valid_coordinates(*match.groups()) if match else None
+
+
+def extract_video_metadata(path):
+    """Return (GPS, fallback UTC recording time) from one probe, propagating transient read errors."""
+    try:
+        result = subprocess.run(
+            ['ffprobe', '-v', 'error', '-show_entries', 'format_tags:stream_tags', '-of', 'json', str(path)],
+            capture_output=True, encoding='utf-8', timeout=15, check=True,
+        )
+        metadata = json.loads(result.stdout)
+    except (subprocess.CalledProcessError, ValueError):
+        return None, None
+
+    containers = [metadata.get('format', {})] + metadata.get('streams', [])
+    tags = [{key.lower(): value for key, value in container.get('tags', {}).items()}
+            for container in containers]
+    for fields in tags:
+        for key, value in fields.items():
+            if (key in ('location', 'com.apple.quicktime.location.iso6709')
+                    or re.fullmatch('location-[a-z]{3}', key)):
+                location = parse_video_location(value)
+                if location is not None:
+                    return location, None
+
+    # A camera's original capture date takes priority over a container's creation time.
+    for key in ('com.apple.quicktime.creationdate', 'creation_time'):
+        for fields in tags:
+            if key not in fields:
+                continue
+            try:
+                recorded_at = isoparse(fields[key])
+                # Ignore unknown time zones and placeholder dates at the limits of datetime.
+                if recorded_at.tzinfo is not None and 1 < recorded_at.year < 9999:
+                    return None, recorded_at.astimezone(timezone.utc)
+            except (TypeError, ValueError, OverflowError):
+                continue
+    return None, None
 
 
 def extract_media_location(path, media_type, *, retry_read_errors=False):
@@ -44,18 +84,7 @@ def extract_media_location(path, media_type, *, retry_read_errors=False):
 
                 return valid_coordinates(degrees(gps[2], gps[1]), degrees(gps[4], gps[3]))
         if media_type == 'video':
-            result = subprocess.run(
-                ['ffprobe', '-v', 'error', '-show_entries', 'format_tags:stream_tags', '-of', 'json', str(path)],
-                capture_output=True, text=True, timeout=15, check=True,
-            )
-            metadata = json.loads(result.stdout)
-            containers = [metadata.get('format', {})] + metadata.get('streams', [])
-            for container in containers:
-                for key, value in container.get('tags', {}).items():
-                    if key.lower() in ('location', 'location-eng', 'com.apple.quicktime.location.iso6709'):
-                        location = parse_video_location(value)
-                        if location is not None:
-                            return location
+            return extract_video_metadata(path)[0]
     except (FileNotFoundError, PermissionError, ImportError, subprocess.TimeoutExpired):
         if retry_read_errors:
             raise

@@ -2,6 +2,7 @@ import importlib.util
 import json
 import shutil
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
 import unittest
@@ -45,12 +46,28 @@ class MediaLocationTest(unittest.TestCase):
         for metadata in (
             {'format': {'tags': {'com.apple.quicktime.location.ISO6709': '+48.2+016.3/'}}},
             {'streams': [{'tags': {'location': '+48.2+016.3/'}}]},
+            {'format': {'tags': {'creation_time': '2026-01-01T10:00:00Z'}},
+             'streams': [{'tags': {'location-deu': '+48.2+16.3/'}}]},
         ):
             with patch.object(location.subprocess, 'run') as probe:
                 probe.return_value.stdout = json.dumps(metadata)
                 self.assertEqual((48.2, 16.3), location.extract_media_location('video.mov', 'video'))
         with patch.object(location.subprocess, 'run', side_effect=FileNotFoundError):
             self.assertIsNone(location.extract_media_location('video.mov', 'video'))
+
+    def test_timezone_aware_video_dates_and_capture_date_priority(self):
+        expected = datetime(2026, 8, 1, 10, 0, 8, tzinfo=timezone.utc)
+        for metadata, recorded_at in (
+            ({'format': {'tags': {'creation_time': '2026-08-03T11:00:00Z',
+                                  'com.apple.quicktime.creationdate': '2026-08-01T12:00:08+0200'}}}, expected),
+            ({'streams': [{'tags': {'creation_time': '2026-08-01T10:00:08.000000Z'}}]}, expected),
+            ({'format': {'tags': {'creation_time': '2026-08-01T10:00:08'}}}, None),
+            ({'format': {'tags': {'creation_time': '0001-01-01T00:00:00Z'}}}, None),
+            ({'format': {'tags': {'creation_time': 'invalid'}}}, None),
+        ):
+            with patch.object(location.subprocess, 'run') as probe:
+                probe.return_value.stdout = json.dumps(metadata)
+                self.assertEqual((None, recorded_at), location.extract_video_metadata('video.mp4'))
 
     @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg tools unavailable')
     def test_real_tagged_video(self):
