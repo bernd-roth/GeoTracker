@@ -579,7 +579,7 @@ Open **Events > Statistics > Achievements** to review your all-time personal bes
 - Greatest distance covered in 6 h, 12 h, 24 h, 48 h, 72 h, and 6 days
 - Milestones are detected automatically from recorded distance and timestamp data; you do not select a race distance or timed format before recording
 - Source activity and date for every personal best
-- Activity summary tab with year, week, sport, and multisport-discipline distance totals
+- The Activity summary tab shows distances by calendar year, week, sport, and multisport discipline. When an ISO week spans New Year, each year shows only the days and activities that fall within it.
 
 Imported Ghost Racers are not included in achievements or the activity summary.
 Timed records require continuous timestamp data. Invalid imported timestamps and gaps longer than one hour are not bridged, preventing a short GPX activity from being treated as a multi-day effort.
