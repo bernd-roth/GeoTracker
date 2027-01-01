@@ -5,8 +5,10 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import at.co.netconsulting.geotracker.domain.EventMedia
+import at.co.netconsulting.geotracker.tools.MediaLocation
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -54,29 +56,41 @@ interface EventMediaDao {
     @Query("DELETE FROM event_media WHERE eventId = :eventId")
     suspend fun deleteAllMediaForEvent(eventId: Int)
 
-    @Query("""
-        UPDATE event_media
-        SET isUploaded = :isUploaded,
-            thumbnailUrl = :thumbnailUrl,
-            fullUrl = :fullUrl,
-            latitude = COALESCE(:latitude, latitude),
-            longitude = COALESCE(:longitude, longitude)
-        WHERE mediaId = :mediaId
-    """)
+    @Transaction
     suspend fun updateMediaUploadStatus(
         mediaId: Int,
         isUploaded: Boolean,
         thumbnailUrl: String?,
         fullUrl: String?,
         latitude: Double? = null,
-        longitude: Double? = null
-    )
+        longitude: Double? = null,
+        locationEstimated: Boolean = false,
+        mediaUuid: String? = null
+    ) {
+        val item = getMediaById(mediaId) ?: return
+        val gps = MediaLocation.from(item.latitude, item.longitude)?.takeUnless { item.locationEstimated }
+        val incoming = MediaLocation.from(latitude, longitude)
+        // A missing or recomputed route estimate must never displace recorded GPS.
+        val location = if (locationEstimated) gps ?: incoming else incoming ?: gps
+        updateMedia(item.copy(
+            mediaUuid = mediaUuid ?: item.mediaUuid,
+            isUploaded = isUploaded,
+            thumbnailUrl = thumbnailUrl,
+            fullUrl = fullUrl,
+            latitude = location?.latitude,
+            longitude = location?.longitude,
+            locationEstimated = locationEstimated && gps == null && incoming != null
+        ))
+    }
 
     @Query("UPDATE event_media SET localThumbnailPath = :localPath WHERE mediaId = :mediaId")
     suspend fun updateLocalThumbnailPath(mediaId: Int, localPath: String?)
 
-    @Query("UPDATE event_media SET latitude = :latitude, longitude = :longitude WHERE mediaId = :mediaId")
+    @Query("UPDATE event_media SET latitude = :latitude, longitude = :longitude, locationEstimated = 0 WHERE mediaId = :mediaId")
     suspend fun updateLocation(mediaId: Int, latitude: Double, longitude: Double)
+
+    @Query("UPDATE event_media SET videoRecordedAtMillis = :recordedAt WHERE mediaId = :mediaId")
+    suspend fun updateVideoTime(mediaId: Int, recordedAt: Long)
 
     @Query("UPDATE event_media SET caption = :caption WHERE mediaId = :mediaId")
     suspend fun updateCaption(mediaId: Int, caption: String?)

@@ -3,12 +3,14 @@ import json
 import math
 import re
 import subprocess
-from datetime import timezone
+from datetime import datetime, timezone
 
 from dateutil.parser import isoparse
 
 
 def valid_coordinates(latitude, longitude):
+    if isinstance(latitude, bool) or isinstance(longitude, bool):
+        return None
     try:
         latitude, longitude = float(latitude), float(longitude)
         if (math.isfinite(latitude) and math.isfinite(longitude)
@@ -25,6 +27,33 @@ def parse_video_location(value):
         str(value).strip(),
     )
     return valid_coordinates(*match.groups()) if match else None
+
+
+def pixel_recording_time(filename):
+    """Pixel camera filenames encode the UTC start, including milliseconds."""
+    match = re.fullmatch(r'PXL_([0-9]{8}_[0-9]{9})\.mp4', filename or '', re.IGNORECASE)
+    if not match:
+        return None
+    try:
+        stamp = datetime.strptime(match[1], '%Y%m%d_%H%M%S%f').replace(tzinfo=timezone.utc)
+        return stamp if 1 < stamp.year < 9999 else None
+    except ValueError:
+        return None
+
+
+def parse_recording_time(value):
+    """Only accept unambiguous instants that allow a search window on either side."""
+    if not isinstance(value, str):
+        return None
+    try:
+        recorded_at = isoparse(value)
+        if recorded_at.tzinfo is not None:
+            utc = recorded_at.astimezone(timezone.utc)
+            if 1 < utc.year < 9999:
+                return utc
+    except (ValueError, OverflowError):
+        pass
+    return None
 
 
 def extract_video_metadata(path):
@@ -52,15 +81,9 @@ def extract_video_metadata(path):
     # A camera's original capture date takes priority over a container's creation time.
     for key in ('com.apple.quicktime.creationdate', 'creation_time'):
         for fields in tags:
-            if key not in fields:
-                continue
-            try:
-                recorded_at = isoparse(fields[key])
-                # Ignore unknown time zones and placeholder dates at the limits of datetime.
-                if recorded_at.tzinfo is not None and 1 < recorded_at.year < 9999:
-                    return None, recorded_at.astimezone(timezone.utc)
-            except (TypeError, ValueError, OverflowError):
-                continue
+            recorded_at = parse_recording_time(fields.get(key))
+            if recorded_at is not None:
+                return None, recorded_at
     return None, None
 
 

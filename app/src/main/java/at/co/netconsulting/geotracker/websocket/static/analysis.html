@@ -101,22 +101,6 @@
         }
 
         /* ── Media section (inside summary panel) ────────────────── */
-        .route-media-marker {
-            width: 36px;
-            height: 36px;
-            padding: 0;
-            border: 2px solid white;
-            border-radius: 50%;
-            background: #673ab7;
-            color: white;
-            font: 18px/1 Arial, sans-serif;
-            box-shadow: 0 1px 4px rgba(0,0,0,0.45);
-            cursor: pointer;
-        }
-        .route-media-marker:focus-visible {
-            outline: 3px solid black;
-            outline-offset: 2px;
-        }
         .media-section {
             border-top: 1px solid var(--border-color);
             margin-top: 4px;
@@ -194,7 +178,26 @@
             text-align: center;
             max-width: 80vw;
         }
-        #lbShowOnMap {
+        #lbMatch {
+            max-width: 90vw;
+            margin-top: 8px;
+            text-align: center;
+            font: 14px Arial, sans-serif;
+            color: white;
+        }
+        #lbMatch summary { cursor: pointer; }
+        #lightbox:has(#lbMatch[open]) video { max-height: min(68vh, calc(100vh - 222px)); }
+        #lbMatch label { display: block; margin-top: 10px; }
+        #lbLocation {
+            width: min(74vw, 255px);
+            margin-top: 8px;
+            padding: 8px;
+            border: 0;
+            border-radius: 6px;
+            font-size: 15px;
+        }
+        #lbMatchError { margin-top: 5px; color: #ffbaba; }
+        #lbShowOnMap, #lbMatch button {
             margin-top: 8px;
             padding: 7px 14px;
             border: 1px solid rgba(255,255,255,0.5);
@@ -204,7 +207,7 @@
             font: 14px Arial, sans-serif;
             cursor: pointer;
         }
-        #lbShowOnMap:hover { background: #7950c4; }
+        #lbShowOnMap:hover, #lbMatch button:hover { background: #7950c4; }
         .lb-nav {
             position: fixed;
             top: 50%;
@@ -424,6 +427,16 @@
     <div id="lbContent"></div>
     <button id="lbNext" class="lb-nav" onclick="event.stopPropagation(); lightboxNav(1)">&#8250;</button>
     <div id="lbCaption"></div>
+    <details id="lbMatch" hidden>
+        <summary>Add video location</summary>
+        <form onsubmit="event.preventDefault(); saveVideoLocation()">
+            <label for="lbLocation">GPS coordinates, original Pixel filename or recording time with UTC offset</label>
+            <input id="lbLocation" required maxlength="64" autocomplete="off" spellcheck="false"
+                   placeholder="Latitude, longitude">
+            <button type="submit" id="lbMatchButton">Save location</button>
+            <div id="lbMatchError" role="status"></div>
+        </form>
+    </details>
     <button type="button" id="lbShowOnMap" onclick="showMediaOnMap()" hidden>Show on map</button>
     <div id="lbCounter"></div>
 </div>
@@ -434,6 +447,7 @@
 <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@1.2.1/dist/chartjs-plugin-zoom.min.js"></script>
 <script src="panelResize.js"></script>
 <script src="recordingFlags.js"></script>
+<script src="routeMedia.js"></script>
 <script src="analysis.js"></script>
 </body>
 </html>

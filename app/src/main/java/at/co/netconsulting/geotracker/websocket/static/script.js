@@ -4,6 +4,7 @@ let websocket;
 let polylines = {};
 let startMarkers = {};
 let endMarkers = {};
+const liveMedia = new Map();
 // Retain numbers through redraws and visibility changes for this page visit.
 const eventFlagNumbers = new Map();
 
@@ -508,6 +509,7 @@ function initOSMRasterMap() {
             for (const marker of [...Object.values(startMarkers), ...Object.values(endMarkers)]) marker.remove();
             startMarkers = {};
             endMarkers = {};
+            for (const id of liveMedia.keys()) removeLiveMedia(id);
             map.remove(); // Clean up existing map
         }
 
@@ -1400,6 +1402,11 @@ function toggleMapElementsVisibility(sessionId, visible) {
     }
 
     // Handle markers
+    const media = liveMedia.get(sessionId);
+    if (media) {
+        media.visible = visible;
+        media.markers.forEach(marker => visible ? marker.addTo(map) : marker.remove());
+    }
     if (startMarkers[sessionId]) {
         if (visible) {
             startMarkers[sessionId].addTo(map);
@@ -2014,6 +2021,43 @@ function updateRunnerLabel(marker, sessionId) {
     }
 }
 
+function removeLiveMedia(sessionId) {
+    liveMedia.get(sessionId)?.markers.forEach(marker => marker.remove());
+    liveMedia.delete(sessionId);
+}
+
+async function refreshLiveMedia(sessionId) {
+    const state = liveMedia.get(sessionId);
+    if (!state?.visible || state.loading) return;
+    state.loading = true;
+    try {
+        const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/media?include_resets=true`);
+        if (!response.ok) return;
+        const items = (await response.json()).data.media;
+        // A session can disappear or the map can be replaced while the request is in flight.
+        if (liveMedia.get(sessionId) !== state || !state.visible) return;
+        const signature = JSON.stringify(items);
+        if (state.signature === signature) return;
+        const markers = items.map((item, index) => createRouteMediaMarker(item, index, () => {
+            window.open(`/api/media/${encodeURIComponent(item.media_uuid)}`, '_blank', 'noopener');
+        })).filter(Boolean);
+        state.markers.forEach(marker => marker.remove());
+        state.markers = markers;
+        markers.forEach(marker => marker.addTo(map));
+        state.signature = signature;
+    } catch (error) {
+        console.warn('Could not refresh session media', error);
+    } finally {
+        state.loading = false;
+    }
+}
+
+function refreshVisibleMedia() {
+    if (!document.hidden) {
+        for (const id of liveMedia.keys()) refreshLiveMedia(id);
+    }
+}
+
 function updateMapTrack(sessionId) {
     sessionId = getBaseSessionId(sessionId);
     const points = trackPoints[sessionId];
@@ -2042,6 +2086,7 @@ function updateMapTrack(sessionId) {
         endMarkers[sessionId]?.remove();
         delete startMarkers[sessionId];
         delete endMarkers[sessionId];
+        removeLiveMedia(sessionId);
         addDebugMessage(`No valid coordinates found for session ${sessionId}`, 'warning');
         return;
     }
@@ -2209,6 +2254,10 @@ function updateMapTrack(sessionId) {
         endMarkers[sessionId] = updateRecordingFlag(map, endMarkers[sessionId], true,
             [last.lng, last.lat], stats, eventNumber);
         updateRunnerLabel(endMarkers[sessionId], sessionId);
+        if (!liveMedia.has(sessionId)) {
+            liveMedia.set(sessionId, { visible: true, markers: [] });
+            refreshLiveMedia(sessionId);
+        }
 
         addDebugMessage(`Map track updated for session ${sessionId}: ${validPoints.length}/${points.length} valid points in ${trackSegments.length} segment(s)`, 'system');
 
@@ -4370,6 +4419,7 @@ function requestSessionList() {
 
 function removeSessionFromDisplays(sessionId, notifyUser = false) {
     sessionId = getBaseSessionId(sessionId);
+    removeLiveMedia(sessionId);
     if (selectedSplit?.sessionId === sessionId) clearSplitSelection();
     const familyIds = getSessionFamilyIds(sessionId);
     addDebugMessage(`Removing session ${sessionId} from local displays`, 'system');
@@ -4734,6 +4784,10 @@ document.addEventListener('DOMContentLoaded', () => {
         applyTheme(currentTheme);
 
         initMap();
+
+        // Attachments can arrive after the final GPS update.
+        setInterval(refreshVisibleMedia, 60_000);
+        document.addEventListener('visibilitychange', refreshVisibleMedia);
 
         addDebugMessage('Running Tracker application initialized with MapLibre GL JS, session management and weather data support', 'system');
 

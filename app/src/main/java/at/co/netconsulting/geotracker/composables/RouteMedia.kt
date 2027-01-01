@@ -16,6 +16,7 @@ import at.co.netconsulting.geotracker.domain.EventMedia
 import at.co.netconsulting.geotracker.domain.FitnessTrackerDatabase
 import at.co.netconsulting.geotracker.tools.MediaLocation
 import at.co.netconsulting.geotracker.tools.MediaLocationExtractor
+import at.co.netconsulting.geotracker.tools.videoRouteLocation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.osmdroid.util.GeoPoint
@@ -31,14 +32,32 @@ internal fun routeMedia(database: FitnessTrackerDatabase, eventId: Int?): List<E
         // Recover coordinates from attachments saved before location support was added.
         withContext(Dispatchers.IO) {
             database.eventMediaDao().getMediaForEvent(eventId).forEach { item ->
-                if (MediaLocation.from(item.latitude, item.longitude) == null) {
-                    val location = item.localFilePath?.let { MediaLocationExtractor.extract(File(it), item.mediaType) }
-                    if (location != null) database.eventMediaDao().updateLocation(item.mediaId, location.latitude, location.longitude)
+                if ((item.locationEstimated || MediaLocation.from(item.latitude, item.longitude) == null) &&
+                    item.videoRecordedAtMillis == null) {
+                    val file = item.localFilePath?.let(::File) ?: return@forEach
+                    val metadata = MediaLocationExtractor.extract(file, item.mediaType)
+                    metadata.location?.let {
+                        database.eventMediaDao().updateLocation(item.mediaId, it.latitude, it.longitude)
+                    } ?: metadata.videoRecordedAtMillis?.let {
+                        database.eventMediaDao().updateVideoTime(item.mediaId, it)
+                    }
                 }
             }
         }
         database.eventMediaDao().getMediaForEventFlow(eventId).collect { items ->
-            media = items.filter { MediaLocation.from(it.latitude, it.longitude) != null }
+            media = withContext(Dispatchers.IO) {
+                // Only load the full route if a video needs it. Keep local estimates out of stored GPS.
+                val located = items.filter { MediaLocation.from(it.latitude, it.longitude) != null }
+                val pending = items.filter { it.mediaType == "video" && it.videoRecordedAtMillis != null &&
+                    MediaLocation.from(it.latitude, it.longitude) == null }
+                if (pending.isEmpty()) return@withContext located
+                val times = database.metricDao().getRecordingTimes(eventId)
+                val positions = database.locationDao().getLocationsForEvent(eventId)
+                located + pending.mapNotNull { item ->
+                    val fix = videoRouteLocation(times, positions, item.videoRecordedAtMillis!!) ?: return@mapNotNull null
+                    item.copy(latitude = fix.latitude, longitude = fix.longitude, locationEstimated = true)
+                }
+            }
         }
     }
     return media
@@ -87,7 +106,14 @@ internal fun addRouteMediaMarkers(map: MapView, media: List<EventMedia>, onClick
             icon = icons[item.mediaType]
             title = item.caption ?: if (item.mediaType == "video") "Video" else "Photo"
             setInfoWindow(null)
-            setOnMarkerClickListener { _, _ -> onClick(item); true }
+            setOnMarkerClickListener { _, _ ->
+                if (item.locationEstimated) {
+                    android.widget.Toast.makeText(map.context, "Location estimated from recording time and route",
+                        android.widget.Toast.LENGTH_SHORT).show()
+                }
+                onClick(item)
+                true
+            }
             map.overlays.add(this)
         }
     }

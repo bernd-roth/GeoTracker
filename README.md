@@ -261,7 +261,7 @@ GeoTracker is a professional-grade Android fitness tracking application designed
 - **Following System** - Track friends and training partners
 - **Mobile-Responsive Design** - Optimized for all devices
 - **🆕 Analysis Page** - Session browser with interactive map, elevation/speed/HR charts, range selection, weather overlays, and media gallery with video streaming; extended search with 200 sessions per page
-- **Media markers** - Open a photo or video and select **Show on map** to center its marker. For videos without GPS, the server can estimate the location from the recording time and nearby points on the same route. It labels these estimates and checks older uploads when you reopen the session.
+- **Media markers** - Android, Live View and Sessions display geotagged photos and videos. Android reads Pixel MP4 GPS tags and syncs recovered coordinates when you reopen an event. Videos without GPS can use a labeled estimate from the recording time and nearby points on the same route. In Sessions, use **Add video location** to restore missing coordinates and **Show on map** to center the marker.
 - **🆕 Global Heatmap** - GPS activity density visualization across all sessions with adjustable radius and opacity
 - **🆕 Dark Mode** - CSS variable-based theme system with light/dark toggle
 - **🆕 Split/Lap Table** - Live lap data display during tracking

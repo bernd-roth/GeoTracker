@@ -3,7 +3,10 @@ package at.co.netconsulting.geotracker.sync
 import android.content.Context
 import android.util.Log
 import at.co.netconsulting.geotracker.domain.Event
+import at.co.netconsulting.geotracker.domain.EventMedia
 import at.co.netconsulting.geotracker.domain.FitnessTrackerDatabase
+import at.co.netconsulting.geotracker.tools.MediaLocation
+import at.co.netconsulting.geotracker.tools.MediaLocationExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
@@ -599,7 +602,8 @@ class GeoTrackerApiClient(private val context: Context) {
         val mediaType: String,
         val fileExtension: String,
         val latitude: Double? = null,
-        val longitude: Double? = null
+        val longitude: Double? = null,
+        val locationEstimated: Boolean = false
     )
 
     /**
@@ -617,7 +621,8 @@ class GeoTrackerApiClient(private val context: Context) {
         val fileSizeBytes: Long,
         val createdAt: String?,
         val latitude: Double? = null,
-        val longitude: Double? = null
+        val longitude: Double? = null,
+        val locationEstimated: Boolean = false
     )
 
     /**
@@ -652,7 +657,7 @@ class GeoTrackerApiClient(private val context: Context) {
     suspend fun uploadMedia(
         sessionId: String,
         file: File,
-        mediaType: String,
+        media: EventMedia,
         caption: String? = null,
         onProgress: ((bytesWritten: Long, totalBytes: Long) -> Unit)? = null
     ): Result<MediaUploadResult> = withContext(Dispatchers.IO) {
@@ -672,7 +677,13 @@ class GeoTrackerApiClient(private val context: Context) {
                 else -> "application/octet-stream"
             }
 
-            val mediaLocation = at.co.netconsulting.geotracker.tools.MediaLocationExtractor.extract(file, mediaType)
+            val mediaType = media.mediaType
+            val storedGps = MediaLocation.from(media.latitude, media.longitude)?.takeUnless { media.locationEstimated }
+            val legacyMetadata = if (storedGps == null && media.videoRecordedAtMillis == null) {
+                MediaLocationExtractor.extract(file, mediaType)
+            } else null
+            val mediaLocation = storedGps ?: legacyMetadata?.location
+            val recordedAt = media.videoRecordedAtMillis ?: legacyMetadata?.videoRecordedAtMillis
             val fileBody: RequestBody = file.asRequestBody(mimeType.toMediaType())
             val wrappedFileBody = if (onProgress != null) {
                 CountingRequestBody(fileBody, onProgress)
@@ -693,6 +704,9 @@ class GeoTrackerApiClient(private val context: Context) {
                     mediaLocation?.let {
                         addFormDataPart("latitude", it.latitude.toString())
                         addFormDataPart("longitude", it.longitude.toString())
+                    }
+                    if (mediaType == "video" && mediaLocation == null && recordedAt != null) {
+                        addFormDataPart("video_recorded_at", Instant.ofEpochMilli(recordedAt).toString())
                     }
                 }
                 .build()
@@ -718,7 +732,8 @@ class GeoTrackerApiClient(private val context: Context) {
                         mediaType = data.optString("media_type", mediaType),
                         fileExtension = data.optString("file_extension", file.extension),
                         latitude = data.optDouble("latitude").takeIf { it.isFinite() && it in -90.0..90.0 },
-                        longitude = data.optDouble("longitude").takeIf { it.isFinite() && it in -180.0..180.0 }
+                        longitude = data.optDouble("longitude").takeIf { it.isFinite() && it in -180.0..180.0 },
+                        locationEstimated = data.optString("location_source") == "track"
                     )
                     Log.d(TAG, "Media uploaded successfully: ${result.mediaUuid}")
                     Result.success(result)
@@ -745,7 +760,7 @@ class GeoTrackerApiClient(private val context: Context) {
                 ?: return@withContext Result.failure(Exception("Server URL not configured"))
 
             val request = Request.Builder()
-                .url("$baseUrl/sessions/$sessionId/media")
+                .url("$baseUrl/sessions/$sessionId/media?include_resets=true")
                 .get()
                 .build()
 
@@ -774,7 +789,8 @@ class GeoTrackerApiClient(private val context: Context) {
                             fileSizeBytes = mediaJson.optLong("file_size_bytes", 0),
                             createdAt = mediaJson.optString("created_at")?.takeIf { it.isNotBlank() && it != "null" },
                             latitude = mediaJson.optDouble("latitude").takeIf { it.isFinite() && it in -90.0..90.0 },
-                            longitude = mediaJson.optDouble("longitude").takeIf { it.isFinite() && it in -180.0..180.0 }
+                            longitude = mediaJson.optDouble("longitude").takeIf { it.isFinite() && it in -180.0..180.0 },
+                            locationEstimated = mediaJson.optString("location_source") == "track"
                         )
                     )
                 }
@@ -840,6 +856,24 @@ class GeoTrackerApiClient(private val context: Context) {
         } catch (e: Exception) {
             Log.e(TAG, "Error downloading thumbnail", e)
             Result.failure(e)
+        }
+    }
+
+    /** Repair an existing upload using the GPS tag in its original local video. */
+    suspend fun restoreVideoGps(mediaUuid: String, gps: MediaLocation) = withContext(Dispatchers.IO) {
+        val baseUrl = getApiBaseUrl() ?: return@withContext
+        val body = JSONObject().put("latitude", gps.latitude).put("longitude", gps.longitude)
+        val request = Request.Builder()
+            .url("$baseUrl/media/$mediaUuid")
+            .put(body.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        try {
+            okHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) Log.w(TAG, "Video GPS sync failed: ${response.code}")
+            }
+        } catch (error: IOException) {
+            // The local marker is still usable. The next sync can retry with the same UUID.
+            Log.w(TAG, "Video GPS sync failed", error)
         }
     }
 

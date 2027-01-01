@@ -255,12 +255,24 @@ GeoTracker supports multiple export formats:
 
 Attach photos or videos to an event using its media upload button. If Android asks
 for access to media location metadata, allow it to read embedded GPS coordinates.
-Files without available GPS metadata still appear in the event's media gallery.
+GeoTracker reads the GPS metadata from the copy your photo app shares. For a
+video without GPS, GeoTracker can estimate the location from its recording time
+and your event's route. It needs a GPS point at that time or points within 30
+seconds on both sides. Videos without a match stay in the gallery.
 
 Located media appear as photo or video markers in **Route Preview** and **View on
 Map**. Tap a marker to open the photo or play the video. Use the photo-library
-button on the right to show or hide media markers; they are shown by default.
-Coordinates use the media's recorded location and are not guessed from the route.
+button on the right to show or hide media markers. They are shown by default.
+Live View refreshes markers every minute while the page is visible.
+
+To recover an older upload, expand the event in **Events** while connected.
+GeoTracker can send missing GPS coordinates from a locally saved MP4 without
+uploading the video again. If the video still has no marker or shows an estimate,
+open it in **Sessions** on the website. Under **Add video location**, enter the
+original latitude and longitude in decimal degrees, separated by a comma.
+For a route estimate, enter the original Pixel filename or a recording time
+with its UTC offset, such as `2026-08-01T12:00:08+02:00`. Select **Save location**,
+then **Show on map**. Reopen the event in the app to sync the marker.
 
 ### Repair an Incomplete Server Upload
 

@@ -106,7 +106,7 @@ class MediaSyncWorker(
                 continue
             }
 
-            val result = apiClient.uploadMedia(sessionId, localFile, media.mediaType)
+            val result = apiClient.uploadMedia(sessionId, localFile, media)
             result.onSuccess { uploadResult ->
                 database.eventMediaDao().updateMediaUploadStatus(
                     media.mediaId,
@@ -114,10 +114,9 @@ class MediaSyncWorker(
                     uploadResult.thumbnailUrl,
                     uploadResult.fullUrl,
                     uploadResult.latitude,
-                    uploadResult.longitude
-                )
-                database.eventMediaDao().updateMedia(
-                    (database.eventMediaDao().getMediaById(media.mediaId) ?: media).copy(mediaUuid = uploadResult.mediaUuid, isUploaded = true)
+                    uploadResult.longitude,
+                    uploadResult.locationEstimated,
+                    uploadResult.mediaUuid
                 )
                 Log.d(TAG, "Synced pending media: ${uploadResult.mediaUuid}")
             }.onFailure { error ->

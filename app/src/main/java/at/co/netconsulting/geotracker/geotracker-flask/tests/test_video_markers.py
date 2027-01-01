@@ -95,12 +95,65 @@ class VideoMarkerTest(unittest.TestCase):
 
     def test_embedded_or_app_gps_takes_priority_over_track(self):
         with patch.object(media, 'extract_video_metadata', return_value=((47, 15), None)):
-            self.upload(latitude='41', longitude='11')
+            self.upload(latitude='41', longitude='11', video_recorded_at=self.start.isoformat())
         with patch.object(media, 'extract_video_metadata', return_value=(None, self.start)):
-            self.upload(latitude='0', longitude='-1')
+            self.upload(latitude='0', longitude='-1', video_recorded_at=self.start.isoformat())
         items = self.list_items().values()
         self.assertEqual({(47, 15), (0, -1)}, {(m['latitude'], m['longitude']) for m in items})
         self.assertTrue(all('location_source' not in m for m in items))
+        for item in items:
+            response = self.client.put('/api/media/' + item['media_uuid'],
+                                       json={'video_recorded_at': self.start.isoformat()})
+            self.assertEqual(400, response.status_code)
+
+    def test_mobile_start_time_survives_renamed_copy_retry_and_reopen(self):
+        for probe in (FileNotFoundError, lambda path: (None, None),
+                      lambda path: (None, self.start + timedelta(days=1))):
+            with patch.object(media, 'extract_video_metadata', side_effect=probe):
+                item = self.upload(video_recorded_at='2026-08-01T12:00:08.117+02:00')
+                self.assertEqual(48.1, item['latitude'])
+                self.assertEqual('track', item['location_source'])
+        with patch.object(media, 'extract_video_metadata', return_value=(None, None)):
+            self.assertTrue(all(item['latitude'] == 48.1 for item in self.list_items().values()))
+
+    def test_repair_renamed_existing_video_with_pixel_name_requires_a_route_match(self):
+        with patch.object(media, 'extract_video_metadata', return_value=(None, None)):
+            item = self.upload()
+        url = '/api/media/' + item['media_uuid']
+        for value in (None, 'clip.mp4', 'PXL_20260230_100008117.mp4', '2026-08-01T10:00:08'):
+            self.assertEqual(400, self.client.put(url, json={'video_recorded_at': value}).status_code)
+        self.assertEqual(422, self.client.put(url, json={'video_recorded_at': 'PXL_20260801_110008117.mp4'}).status_code)
+        self.assertIsNone(SessionMedia.query.one().video_recorded_at)
+        matched = self.client.put(url, json={'video_recorded_at': 'PXL_20260801_100008117.mp4'})
+        self.assertEqual(200, matched.status_code)
+        self.assertEqual(48.1, matched.json['data']['latitude'])
+        self.assertEqual('track', self.list_items()[item['media_uuid']]['location_source'])
+        self.assertIsNone(SessionMedia.query.one().latitude)
+
+    def test_restore_exact_gps_from_original_to_untagged_copy_without_overwriting_gps(self):
+        with patch.object(media, 'extract_video_metadata', return_value=(None, None)):
+            item = self.upload()
+        url = '/api/media/' + item['media_uuid']
+        for value in ({'latitude': 48}, {'latitude': 48, 'longitude': 181}):
+            self.assertEqual(400, self.client.put(url, json=value).status_code)
+        gps = {'latitude': 48.2082, 'longitude': 16.3738}
+        self.assertEqual(200, self.client.put(url, json=gps).status_code)
+        self.assertEqual(400, self.client.put(url, json={'latitude': 0, 'longitude': 0}).status_code)
+        reopened = self.list_items()[item['media_uuid']]
+        self.assertEqual((48.2082, 16.3738), (reopened['latitude'], reopened['longitude']))
+        self.assertNotIn('location_source', reopened)
+
+    def test_session_map_includes_only_its_own_reset_fragments_and_recovers_old_names(self):
+        for session in ('trip_reset_1', 'trip_reset_other', 'other'):
+            db.session.add(SessionMedia(session_id=session, media_uuid=session, media_type='video',
+                                       file_extension='mp4', video_time_checked=True, location_checked=True,
+                                       original_filename='PXL_20260801_100008117.mp4'))
+        db.session.commit()
+        self.assertFalse(self.list_items())
+        items = self.client.get(self.endpoint + '?include_resets=true').json['data']['media']
+        self.assertEqual(['trip_reset_1'], [item['media_uuid'] for item in items])
+        self.assertEqual(48.1, items[0]['latitude'])
+        self.assertEqual('track', items[0]['location_source'])
 
     def test_no_marker_outside_route_or_across_gps_gap(self):
         GPSTrackingPoint.query.filter_by(session_id='trip_reset_1').one().received_at = (

@@ -34,9 +34,67 @@ function loadLivePageScript() {
 
     vm.createContext(context);
     vm.runInContext(fs.readFileSync(flagsPath, 'utf8'), context, { filename: flagsPath });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'static', 'routeMedia.js'), 'utf8'), context);
     vm.runInContext(scriptSource, context, { filename: scriptPath });
     return context;
 }
+
+test('live media added after the last fix follows route visibility and session removal', async () => {
+    const context = loadLivePageScript();
+    const opened = [];
+    const markers = [];
+    context.window = { open(url) { opened.push(url); } };
+    context.document.createElement = () => ({
+        setAttribute() {},
+        addEventListener(type, handler) { this[type] = handler; }
+    });
+    context.maplibregl = {
+        Marker: class {
+            constructor({ element }) { this.element = element; markers.push(this); }
+            setLngLat(coords) { this.coords = [...coords]; return this; }
+            addTo() { this.visible = true; return this; }
+            remove() { this.visible = false; }
+        }
+    };
+    let items = [];
+    const urls = [];
+    context.fetch = async url => {
+        urls.push(url);
+        return { ok: true, json: async () => ({ data: { media: items } }) };
+    };
+    vm.runInContext(`
+        map = { getLayer() {}, getSource() {}, addLayer() {}, addSource() {} };
+        updateRecordingFlag = () => ({ remove() {}, addTo() {} });
+        updateRunnerLabel = () => {};
+        trackPoints.runner = [{ lat: 48, lng: 16, timestamp: new Date(), distance: 0 }];
+        updateMapTrack('runner_reset_2');
+        updateMapTrack('runner');
+    `, context);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(urls, ['/api/sessions/runner/media?include_resets=true']);
+    items = [
+        { media_uuid: 'unlocated', media_type: 'video', latitude: null, longitude: null },
+        { media_uuid: 'ride', media_type: 'video', latitude: 48, longitude: 16, location_source: 'track' }
+    ];
+    context.refreshVisibleMedia();
+    await new Promise(resolve => setImmediate(resolve));
+    await context.refreshLiveMedia('runner');
+    assert.equal(markers.length, 1);
+    assert.deepEqual(markers[0].coords, [16, 48]);
+    assert.match(markers[0].element.title, /video.*estimated/);
+    markers[0].element.click({ stopPropagation() {} });
+    assert.deepEqual(opened, ['/api/media/ride']);
+    context.toggleMapElementsVisibility('runner', false);
+    assert.equal(markers[0].visible, false);
+    context.toggleMapElementsVisibility('runner', true);
+    assert.equal(markers[0].visible, true);
+    items = [{ ...items[1], latitude: 47 }];
+    const pending = context.refreshLiveMedia('runner');
+    context.removeLiveMedia('runner');
+    await pending;
+    assert.equal(markers.length, 1);
+    assert.equal(markers[0].visible, false);
+});
 
 test('only the moving flag shows the full runner name across history and live updates', () => {
     const context = loadLivePageScript();

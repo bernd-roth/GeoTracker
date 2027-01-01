@@ -17,7 +17,7 @@ android {
         minSdk = 29
         targetSdk = 34
         versionCode = 5
-        versionName = "11.27 (29-12-2026: Editing and replacing planned events leads to doubled entries, fixed)"
+        versionName = "11.28 (01-01-2027: Uploading media is shown on the map)"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true

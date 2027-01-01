@@ -66,11 +66,18 @@ class DatabaseUpgradeSafetyTest {
             assertEquals("saved-photo", media.mediaUuid)
             assertNull(media.latitude)
             assertNull(media.longitude)
+            assertNull(media.videoRecordedAtMillis)
+            assertFalse(media.locationEstimated)
             database.eventMediaDao().updateLocation(media.mediaId, 48.2, 16.3)
             // Older servers omit coordinates; uploading must retain locally extracted GPS.
             database.eventMediaDao().updateMediaUploadStatus(media.mediaId, true, "/thumb", "/full")
             assertEquals(48.2, database.eventMediaDao().getMediaById(media.mediaId)!!.latitude!!, 0.0)
-            assertEquals(33, database.openHelper.writableDatabase.version)
+            database.eventMediaDao().updateMediaUploadStatus(media.mediaId, true, "/thumb", "/full",
+                40.0, 10.0, locationEstimated = true)
+            val retained = database.eventMediaDao().getMediaById(media.mediaId)!!
+            assertEquals(48.2, retained.latitude!!, 0.0)
+            assertFalse(retained.locationEstimated)
+            assertEquals(34, database.openHelper.writableDatabase.version)
             val plannedEvents = database.plannedEventDao()
             val savedRace = plannedEvents.getPlannedEventById(1)!!
             assertEquals(1, savedRace.annualRepeatYears)
@@ -91,7 +98,7 @@ class DatabaseUpgradeSafetyTest {
 
     @Test fun `missing upgrade and downgrade paths fail without deleting saved rows`() {
         val context = RuntimeEnvironment.getApplication()
-        for (version in listOf(2, 34)) {
+        for (version in listOf(2, 35)) {
             val name = "unsupported-$version.db"
             createSavedDatabase(name, version)
             val database = FitnessTrackerDatabase.buildDatabase(context, name)

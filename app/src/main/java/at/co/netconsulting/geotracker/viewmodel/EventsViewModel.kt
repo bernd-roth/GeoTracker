@@ -14,6 +14,9 @@ import at.co.netconsulting.geotracker.domain.LapTime
 import at.co.netconsulting.geotracker.service.MediaSyncWorker
 import at.co.netconsulting.geotracker.sync.GeoTrackerApiClient
 import at.co.netconsulting.geotracker.tools.GpxPersistenceUtil
+import at.co.netconsulting.geotracker.tools.MediaLocation
+import at.co.netconsulting.geotracker.tools.MediaLocationExtractor
+import at.co.netconsulting.geotracker.tools.mp4Location
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1295,20 +1298,29 @@ class EventsViewModel(
                                         isUploaded = true,
                                         fileSizeBytes = serverMedia.fileSizeBytes,
                                         latitude = serverMedia.latitude,
-                                        longitude = serverMedia.longitude
+                                        longitude = serverMedia.longitude,
+                                        locationEstimated = serverMedia.locationEstimated
                                     )
                                     database.eventMediaDao().insertMedia(newMedia)
                                 } else {
-                                    if (at.co.netconsulting.geotracker.tools.MediaLocation.from(serverMedia.latitude, serverMedia.longitude) != null) {
-                                        database.eventMediaDao().updateLocation(existingMedia.mediaId, serverMedia.latitude!!, serverMedia.longitude!!)
-                                    }
-                                    // Update existing media with server URLs
+                                    // Repair older uploads from the actual MP4 tag only. Cached positions
+                                    // in pre-migration databases may have come from a route estimate.
+                                    val needsGps = serverMedia.locationEstimated ||
+                                        MediaLocation.from(serverMedia.latitude, serverMedia.longitude) == null
+                                    val recovered = if (needsGps && serverMedia.mediaType == "video" &&
+                                        existingMedia.eventId == eventId && existingMedia.isUploaded) {
+                                        existingMedia.localFilePath?.let { mp4Location(File(it)) }
+                                    } else null
                                     database.eventMediaDao().updateMediaUploadStatus(
                                         existingMedia.mediaId,
                                         true,
                                         serverMedia.thumbnailUrl,
-                                        serverMedia.fullUrl
+                                        serverMedia.fullUrl,
+                                        recovered?.latitude ?: serverMedia.latitude,
+                                        recovered?.longitude ?: serverMedia.longitude,
+                                        recovered == null && serverMedia.locationEstimated
                                     )
+                                    if (recovered != null) apiClient.restoreVideoGps(serverMedia.mediaUuid, recovered)
                                 }
                             }
 
@@ -1395,11 +1407,15 @@ class EventsViewModel(
                     uris.forEachIndexed { index, uri ->
                         val fileIndex = index + 1
 
-                        // Resolve file name from URI
+                        // The provider name and capture time are lost once the copy is renamed to a UUID.
+                        var dateTaken: Long? = null
                         val displayName = try {
                             context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                                if (!cursor.moveToFirst()) return@use null
                                 val nameIndex = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                                if (cursor.moveToFirst() && nameIndex >= 0) cursor.getString(nameIndex) else null
+                                val timeIndex = cursor.getColumnIndex(android.provider.MediaStore.MediaColumns.DATE_TAKEN)
+                                if (timeIndex >= 0 && !cursor.isNull(timeIndex)) dateTaken = cursor.getString(timeIndex)?.toLongOrNull()
+                                if (nameIndex >= 0) cursor.getString(nameIndex) else null
                             }
                         } catch (_: Exception) { null } ?: "file_$fileIndex"
 
@@ -1412,14 +1428,18 @@ class EventsViewModel(
 
                         // Copy file to local storage
                         val contentResolver = context.contentResolver
-                        val mimeType = contentResolver.getType(uri) ?: "application/octet-stream"
-                        val mediaType = if (mimeType.startsWith("video")) "video" else "image"
+                        val mimeType = contentResolver.getType(uri)?.lowercase().orEmpty()
+                        val videoExtension = displayName.substringAfterLast('.', "").lowercase()
+                            .takeIf { it in setOf("mp4", "mov", "mkv", "avi") }
+                        val mediaType = if (mimeType.startsWith("video/") ||
+                            (!mimeType.startsWith("image/") && videoExtension != null)) "video" else "image"
                         val extension = when {
                             mimeType.contains("jpeg") || mimeType.contains("jpg") -> "jpg"
                             mimeType.contains("png") -> "png"
                             mimeType.contains("heic") || mimeType.contains("heif") -> "heic"
                             mimeType.contains("mp4") -> "mp4"
                             mimeType.contains("quicktime") -> "mov"
+                            mediaType == "video" -> videoExtension ?: "mp4"
                             else -> "jpg"
                         }
 
@@ -1428,7 +1448,7 @@ class EventsViewModel(
                         val mediaUuid = UUID.randomUUID().toString()
                         val localFile = File(mediaDir, "$mediaUuid.$extension")
 
-                        (at.co.netconsulting.geotracker.tools.MediaLocationExtractor.openOriginal(context, uri)
+                        (MediaLocationExtractor.openOriginal(context, uri)
                             ?: throw java.io.IOException("Cannot open selected media")).use { input ->
                             FileOutputStream(localFile).use { output ->
                                 input.copyTo(output)
@@ -1441,7 +1461,7 @@ class EventsViewModel(
                             localThumbnailPath = generateLocalThumbnail(localFile, mediaUuid)
                         }
 
-                        val mediaLocation = at.co.netconsulting.geotracker.tools.MediaLocationExtractor.extract(localFile, mediaType)
+                        val metadata = MediaLocationExtractor.extract(localFile, mediaType, displayName, dateTaken)
 
                         // Create local media record
                         val localMedia = EventMedia(
@@ -1453,8 +1473,9 @@ class EventsViewModel(
                             localThumbnailPath = localThumbnailPath,
                             isUploaded = false,
                             fileSizeBytes = localFile.length(),
-                            latitude = mediaLocation?.latitude,
-                            longitude = mediaLocation?.longitude
+                            latitude = metadata.location?.latitude,
+                            longitude = metadata.location?.longitude,
+                            videoRecordedAtMillis = metadata.videoRecordedAtMillis
                         )
                         val mediaId = database.eventMediaDao().insertMedia(localMedia).toInt()
 
@@ -1467,7 +1488,7 @@ class EventsViewModel(
                             )
 
                             val result = apiClient.uploadMedia(
-                                sessionId, localFile, mediaType,
+                                sessionId, localFile, localMedia,
                                 onProgress = { bytesWritten, totalBytes ->
                                     if (totalBytes > 0) {
                                         _mediaUploadProgress.value = _mediaUploadProgress.value.copy(
@@ -1484,16 +1505,10 @@ class EventsViewModel(
                                     uploadResult.thumbnailUrl,
                                     uploadResult.fullUrl,
                                     uploadResult.latitude,
-                                    uploadResult.longitude
+                                    uploadResult.longitude,
+                                    uploadResult.locationEstimated,
+                                    uploadResult.mediaUuid
                                 )
-
-                                // Update the UUID to match server
-                                val updatedMedia = database.eventMediaDao().getMediaById(mediaId)
-                                if (updatedMedia != null) {
-                                    database.eventMediaDao().updateMedia(
-                                        updatedMedia.copy(mediaUuid = uploadResult.mediaUuid)
-                                    )
-                                }
 
                                 Log.d("EventsViewModel", "Media uploaded to server: ${uploadResult.mediaUuid}")
                             }.onFailure { error ->
@@ -1574,7 +1589,7 @@ class EventsViewModel(
                 pendingMedia.forEach { media ->
                     val localFile = media.localFilePath?.let { File(it) }
                     if (localFile != null && localFile.exists()) {
-                        val result = apiClient.uploadMedia(sessionId, localFile, media.mediaType)
+                        val result = apiClient.uploadMedia(sessionId, localFile, media)
                         result.onSuccess { uploadResult ->
                             database.eventMediaDao().updateMediaUploadStatus(
                                 media.mediaId,
@@ -1582,10 +1597,9 @@ class EventsViewModel(
                                 uploadResult.thumbnailUrl,
                                 uploadResult.fullUrl,
                                 uploadResult.latitude,
-                                uploadResult.longitude
-                            )
-                            database.eventMediaDao().updateMedia(
-                                (database.eventMediaDao().getMediaById(media.mediaId) ?: media).copy(mediaUuid = uploadResult.mediaUuid, isUploaded = true)
+                                uploadResult.longitude,
+                                uploadResult.locationEstimated,
+                                uploadResult.mediaUuid
                             )
                             Log.d("EventsViewModel", "Pending media uploaded: ${uploadResult.mediaUuid}")
                         }.onFailure { error ->

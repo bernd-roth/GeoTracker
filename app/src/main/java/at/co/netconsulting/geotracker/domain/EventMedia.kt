@@ -1,5 +1,6 @@
 package at.co.netconsulting.geotracker.domain
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -39,5 +40,7 @@ data class EventMedia(
     val fileSizeBytes: Long = 0,
     val createdAt: Long = System.currentTimeMillis(),
     val latitude: Double? = null,
-    val longitude: Double? = null
+    val longitude: Double? = null,
+    val videoRecordedAtMillis: Long? = null,
+    @ColumnInfo(defaultValue = "0") val locationEstimated: Boolean = false
 )

@@ -347,7 +347,7 @@ async function selectSession(sessionId) {
             fetch(`${API_BASE}/sessions/${sessionId}/track?max_points=${MAX_TRACK_POINTS}&include_resets=true`),
             fetch(`${API_BASE}/sessions/${sessionId}/summary?include_resets=true`),
             fetch(`${API_BASE}/sessions/${sessionId}/laps?include_resets=true`),
-            fetch(`${API_BASE}/sessions/${sessionId}/media`)
+            fetch(`${API_BASE}/sessions/${encodeURIComponent(sessionId)}/media?include_resets=true`)
         ]);
 
         if (!trackResp.ok || !summaryResp.ok || !lapsResp.ok) {
@@ -1023,40 +1023,9 @@ function applyEffortMode() {
     hrChart.update('none');
 }
 
-function validCoordinates(latitude, longitude) {
-    return Number.isFinite(latitude) && Math.abs(latitude) <= 90 &&
-        Number.isFinite(longitude) && Math.abs(longitude) <= 180;
-}
-
-function mediaDescription(item) {
-    let location = '';
-    if (item.location_source === 'track') {
-        location = 'Location estimated from recording time and route';
-    } else if (item.media_type === 'video' && !validCoordinates(item.latitude, item.longitude)) {
-        location = 'No GPS location or matching route time available';
-    }
-    return [item.caption, location].filter(Boolean).join(' — ');
-}
-
 function addMediaMarker(item, index) {
-    if (!validCoordinates(item.latitude, item.longitude)) return;
-
-    const isVideo = item.media_type === 'video';
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'route-media-marker';
-    button.textContent = isVideo ? '▶' : '▣';
-    button.title = [`Open ${isVideo ? 'video' : 'photo'} ${index + 1}`, mediaDescription(item)].filter(Boolean).join(' — ');
-    button.setAttribute('aria-label', button.title);
-    button.addEventListener('click', event => {
-        event.stopPropagation();
-        openLightbox(index);
-    });
-
-    const marker = new maplibregl.Marker({ element: button })
-        .setLngLat([item.longitude, item.latitude])
-        .addTo(map);
-    mediaMarkers.push(marker);
+    const marker = createRouteMediaMarker(item, index, openLightbox);
+    if (marker) mediaMarkers.push(marker.addTo(map));
 }
 
 function renderMedia(mediaList) {
@@ -1142,6 +1111,7 @@ function lightboxNav(dir) {
 
 function lightboxKeyHandler(e) {
     if      (e.key === 'Escape')     closeLightbox();
+    else if (e.target?.id === 'lbLocation') return;
     else if (e.key === 'ArrowRight') lightboxNav(1);
     else if (e.key === 'ArrowLeft')  lightboxNav(-1);
 }
@@ -1165,9 +1135,7 @@ function renderLightboxItem() {
         content.innerHTML = `<img src="${src}" alt="${escapeHtml(m.caption || '')}" />`;
     }
 
-    document.getElementById('lbCaption').textContent = mediaDescription(m);
-    const showOnMap = document.getElementById('lbShowOnMap');
-    if (showOnMap) showOnMap.hidden = !validCoordinates(m.latitude, m.longitude);
+    renderMediaLocation(m);
 
     const count   = lightboxItems.length;
     const counter = document.getElementById('lbCounter');
@@ -1176,6 +1144,52 @@ function renderLightboxItem() {
     const showNav = count > 1;
     document.getElementById('lbPrev').style.display = showNav ? '' : 'none';
     document.getElementById('lbNext').style.display = showNav ? '' : 'none';
+}
+
+function renderMediaLocation(m) {
+    const located = validCoordinates(m.latitude, m.longitude);
+    document.getElementById('lbCaption').textContent = mediaDescription(m);
+    const showOnMap = document.getElementById('lbShowOnMap');
+    if (showOnMap) showOnMap.hidden = !located;
+    const match = document.getElementById('lbMatch');
+    if (match) {
+        match.hidden = m.media_type !== 'video' || (located && m.location_source !== 'track');
+        match.open = !match.hidden && !located;
+        document.getElementById('lbLocation').value = '';
+        document.getElementById('lbMatchError').textContent = '';
+        document.getElementById('lbMatchButton').disabled = false;
+    }
+}
+
+async function saveVideoLocation() {
+    const item = lightboxItems[lightboxIndex];
+    const button = document.getElementById('lbMatchButton');
+    const error = document.getElementById('lbMatchError');
+    const value = document.getElementById('lbLocation').value.trim();
+    const pair = value.match(/^([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)$/);
+    const location = pair ? { latitude: Number(pair[1]), longitude: Number(pair[2]) } : { video_recorded_at: value };
+    button.disabled = true;
+    error.textContent = '';
+    try {
+        const response = await fetch(`${API_BASE}/media/${encodeURIComponent(item.media_uuid)}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(location)
+        });
+        const result = await response.json();
+        if (!response.ok || !validCoordinates(result.data?.latitude, result.data?.longitude)) {
+            if (item === lightboxItems[lightboxIndex]) error.textContent = result.error || 'Could not save this location.';
+            return;
+        }
+        if (!lightboxItems.includes(item)) return;
+        Object.assign(item, result.data, { location_source: result.data.location_source });
+        renderMedia(lightboxItems);
+        if (item === lightboxItems[lightboxIndex]) renderMediaLocation(item);
+    } catch {
+        if (item === lightboxItems[lightboxIndex]) error.textContent = 'Could not save the location. Please try again.';
+    } finally {
+        if (item === lightboxItems[lightboxIndex]) button.disabled = false;
+    }
 }
 
 // ─────────────────────────────────────────────────────────────

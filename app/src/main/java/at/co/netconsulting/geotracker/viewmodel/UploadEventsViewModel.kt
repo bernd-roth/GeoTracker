@@ -461,7 +461,7 @@ class UploadEventsViewModel(application: Application) : AndroidViewModel(applica
                 pendingMedia.forEach { media ->
                     val localFile = media.localFilePath?.let { File(it) }
                     if (localFile != null && localFile.exists()) {
-                        val uploadResult = apiClient.uploadMedia(sessionId, localFile, media.mediaType)
+                        val uploadResult = apiClient.uploadMedia(sessionId, localFile, media)
                         uploadResult.onSuccess { result ->
                             database.eventMediaDao().updateMediaUploadStatus(
                                 media.mediaId,
@@ -469,10 +469,9 @@ class UploadEventsViewModel(application: Application) : AndroidViewModel(applica
                                 result.thumbnailUrl,
                                 result.fullUrl,
                                 result.latitude,
-                                result.longitude
-                            )
-                            database.eventMediaDao().updateMedia(
-                                (database.eventMediaDao().getMediaById(media.mediaId) ?: media).copy(mediaUuid = result.mediaUuid, isUploaded = true)
+                                result.longitude,
+                                result.locationEstimated,
+                                result.mediaUuid
                             )
                             Log.d(TAG, "Pending media uploaded: ${result.mediaUuid}")
                         }.onFailure { error ->

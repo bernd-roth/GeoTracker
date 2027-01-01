@@ -47,6 +47,7 @@ function loadPage() {
         recordJump(options) { jumps.push(JSON.parse(JSON.stringify(options))); }
     };
     vm.createContext(context);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'static', 'routeMedia.js'), 'utf8'), context);
     vm.runInContext(fs.readFileSync(scriptPath, 'utf8'), context, { filename: scriptPath });
     vm.runInContext(`
         map = { jumpTo: recordJump, getZoom() { return 10; } };
